@@ -15,10 +15,6 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 团队接口。当前只提供团队负责人验证入口，用于核对登录身份与所属团队的负责人权限。
  * 身份只来自服务端会话：未登录返回 401，非该团队负责人返回 403。
- *
- * <p>该入口与成员管理操作共用同一门禁
- * {@link TeamMembershipAccessService#requireMemberManager(Long, HttpServletRequest)}，
- * 因此它的 HTTP 结果就是成员管理门禁的判定结果。
  */
 @RestController
 @RequestMapping("/api/v1/teams")
@@ -34,8 +30,8 @@ public class TeamController {
     public ResponseEntity<Result<TeamOwnerCheckResponse>> ownerCheck(@PathVariable Long teamId,
                                                                      HttpServletRequest httpRequest) {
         try {
-            // 管理员身份不豁免本校验：负责人身份只由指定团队的 owner_account_id 判定。
-            teamMembershipAccessService.requireMemberManager(teamId, httpRequest);
+            // 与成员管理操作共用入口：管理员身份不豁免本校验，负责人身份只由目标团队的 owner_account_id 判定。
+            teamMembershipAccessService.requireMemberManagementOwner(teamId, httpRequest);
             return ResponseEntity.ok(Result.success(new TeamOwnerCheckResponse(teamId)));
         } catch (BizException e) {
             return failure(e);

@@ -1,20 +1,27 @@
 package com.computenexus.membership;
 
+import com.computenexus.common.BizException;
+import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Account;
 import com.computenexus.domain.Team;
 import com.computenexus.domain.TeamMembershipStatus;
 import com.computenexus.service.AccountService;
+import com.computenexus.service.CurrentAccountService;
+import com.computenexus.service.TeamMembershipAccessService;
 import com.computenexus.service.TeamService;
+import com.computenexus.support.AccountSessionFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpSession;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,20 +31,21 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * 团队成员管理门禁的集成验收测试，对应团队成员 01 票。
+ * 团队成员管理权限的集成验收测试，对应团队成员 01 票。
  *
- * <p>身份一律来自真实登录取得的会话 Cookie，数据一律是真实 H2 + Flyway 迁移后的持久化记录。
- * 成员增删处理器尚未实现，因此通过 {@link MembershipGateTestController} 这条测试入口发起
- * 「成员管理操作」的 HTTP 请求，验收门禁的放行与拒绝；同时复用正式的团队负责人验证入口
- * {@code GET /api/v1/teams/{teamId}/owner-check} 交叉核对同一判定。
+ * <p>身份一律来自真实登录取得的会话 Cookie，团队与成员关系一律是真实 H2 + Flyway 迁移后的持久化记录。
+ * 成员增删处理器由后续票实现，本票的验收入口有两个：
+ * <ol>
+ *   <li>HTTP：{@code GET /api/v1/teams/{teamId}/owner-check}。该入口直接复用本票的成员管理权限入口，
+ *       因此它的 200 / 401 / 403 就是成员管理操作的判定结果。</li>
+ *   <li>Java：{@link TeamMembershipAccessService#requireMemberManagementOwner}，用带会话的服务端请求直接调用。</li>
+ * </ol>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(MembershipGateTestController.class)
 class OwnerMembershipAccessTest {
-
-    private static final String PASSWORD = "S3cret!Pass";
 
     private static final String MEMBERSHIP_SNAPSHOT_SQL =
             "SELECT id, team_id, account_id, status FROM team_membership ORDER BY id";
@@ -57,7 +65,17 @@ class OwnerMembershipAccessTest {
     @Autowired
     private TeamService teamService;
 
+    @Autowired
+    private TeamMembershipAccessService teamMembershipAccessService;
+
+    private AccountSessionFixture accounts;
+
     private final HttpClient httpClient = HttpClient.newHttpClient();
+
+    @BeforeEach
+    void createAccountSessionFixture() {
+        accounts = new AccountSessionFixture(port, objectMapper);
+    }
 
     /**
      * 共享 H2 内存库在测试类之间保留数据：按外键方向先清成员关系，再清团队与账号。
@@ -72,112 +90,112 @@ class OwnerMembershipAccessTest {
 
     @Test
     void ownerOfThatTeamPassesWithoutAnyActiveMembershipRecord() throws Exception {
-        Long ownerId = register("owner-lin");
-        Long targetId = register("target-wang");
+        Long ownerId = accounts.register("owner-lin");
         Team team = newTeam("团队A", ownerId);
 
         // 负责人本身没有成员关系记录：负责人身份独立于成员关系。
         assertThat(membershipCount(team.getId(), ownerId)).isZero();
 
-        String ownerSession = login("owner-lin");
-        HttpResponse<String> response = manageMembership(team.getId(), ownerSession, targetId);
-
+        // HTTP 验证入口放行，并返回最小 Result。
+        HttpResponse<String> response = ownerCheck(team.getId(), accounts.login("owner-lin"), null);
         assertThat(response.statusCode()).isEqualTo(200);
         JsonNode body = objectMapper.readTree(response.body());
         assertThat(body.path("code").asText()).isEqualTo("0");
         assertThat(body.path("data").path("teamId").asLong()).isEqualTo(team.getId());
-        assertThat(body.path("data").path("managerAccountId").asLong()).isEqualTo(ownerId);
-        assertThat(body.path("data").path("targetAccountId").asLong()).isEqualTo(targetId);
 
-        // 门禁只做判定：不新增负责人成员关系，也不为目标账号建立成员关系。
-        assertThat(membershipCount(team.getId(), ownerId)).isZero();
+        // Java 入口返回通过校验的当前账号，供上层记录操作人。
+        Account manager = teamMembershipAccessService.requireMemberManagementOwner(
+                team.getId(), requestWithSessionOf(ownerId));
+        assertThat(manager.getId()).isEqualTo(ownerId);
+
+        // 校验只做判定：不新增负责人成员关系，也不写入任何其他记录。
         assertThat(membershipRows()).isEmpty();
-
-        // 复用的 HTTP 验证入口对同一身份给出相同结论。
-        assertThat(ownerCheck(team.getId(), ownerSession).statusCode()).isEqualTo(200);
     }
 
     @Test
     void activeMemberOfThatTeamIsRejectedAndRelationshipUnchanged() throws Exception {
-        Long ownerId = register("owner-qian");
-        Long memberId = register("member-sun");
+        Long ownerId = accounts.register("owner-qian");
+        Long memberId = accounts.register("member-sun");
         Team team = newTeam("团队A", ownerId);
         insertMembership(team.getId(), memberId, TeamMembershipStatus.ACTIVE);
         List<Map<String, Object>> before = membershipRows();
 
-        HttpResponse<String> response = manageMembership(team.getId(), login("member-sun"), ownerId);
-
+        HttpResponse<String> response = ownerCheck(team.getId(), accounts.login("member-sun"), null);
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(objectMapper.readTree(response.body()).path("code").asText()).isEqualTo("403");
-        // 拒绝后成员关系保持原值：仍是该团队的有效成员，既没有改状态也没有新增记录。
+
+        // 同一拒绝在 Java 入口上表现为 403 业务异常。
+        assertThatThrownBy(() -> teamMembershipAccessService.requireMemberManagementOwner(
+                team.getId(), requestWithSessionOf(memberId)))
+                .isInstanceOf(BizException.class)
+                .satisfies(ex -> assertThat(((BizException) ex).getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+
+        // 拒绝路径不写库：成员关系仍是该团队的有效成员，既没改状态也没新增记录。
         assertThat(membershipRows()).isEqualTo(before);
-        assertThat(membershipStatus(team.getId(), memberId)).isEqualTo(TeamMembershipStatus.ACTIVE.name());
+        assertThat(membershipStatusOf(team.getId(), memberId)).isEqualTo(TeamMembershipStatus.ACTIVE);
     }
 
     @Test
     void accountWithOnlyPlatformAdminFlagIsRejected() throws Exception {
-        Long ownerId = register("owner-zhou");
-        Long adminId = register("platform-admin");
+        Long ownerId = accounts.register("owner-zhou");
+        Long adminId = accounts.register("platform-admin");
         markAdmin(adminId);
         Team team = newTeam("团队A", ownerId);
         List<Map<String, Object>> before = membershipRows();
 
-        HttpResponse<String> response = manageMembership(team.getId(), login("platform-admin"), ownerId);
+        HttpResponse<String> response = ownerCheck(team.getId(), accounts.login("platform-admin"), null);
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(objectMapper.readTree(response.body()).path("code").asText()).isEqualTo("403");
-        assertThat(membershipRows()).isEqualTo(before);
 
-        // 拒绝源于「不是该团队负责人」，管理员标记本身已写入真实库：
-        // 管理员身份的校验（requireAdmin）与团队负责人判定互相独立。
+        // 管理员标记确实已写入真实库；拒绝的原因是「不是该团队的负责人」，而不是账号不存在或未登录。
         Account admin = accountService.findById(adminId).orElseThrow();
         assertThat(admin.isAdmin()).isTrue();
-        assertThat(ownerCheck(team.getId(), login("platform-admin")).statusCode()).isEqualTo(403);
+        assertThat(membershipRows()).isEqualTo(before);
     }
 
     @Test
     void ownerOfAnotherTeamIsRejectedAndRelationshipUnchanged() throws Exception {
-        Long ownerA = register("owner-a");
-        Long ownerB = register("owner-b");
-        Long memberId = register("member-m");
+        Long ownerA = accounts.register("owner-a");
+        Long ownerB = accounts.register("owner-b");
+        Long memberId = accounts.register("member-m");
         Team teamA = newTeam("团队A", ownerA);
         Team teamB = newTeam("团队B", ownerB);
         insertMembership(teamA.getId(), memberId, TeamMembershipStatus.ACTIVE);
         List<Map<String, Object>> before = membershipRows();
 
-        HttpResponse<String> response = manageMembership(teamA.getId(), login("owner-b"), memberId);
+        HttpResponse<String> response = ownerCheck(teamA.getId(), accounts.login("owner-b"), null);
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(objectMapper.readTree(response.body()).path("code").asText()).isEqualTo("403");
-        assertThat(ownerCheck(teamA.getId(), login("owner-b")).statusCode()).isEqualTo(403);
         assertThat(membershipRows()).isEqualTo(before);
 
         // 同一位负责人在自己负责的团队上照常放行，说明拒绝源于目标团队归属而不是账号本身。
-        assertThat(manageMembership(teamB.getId(), login("owner-b"), memberId).statusCode()).isEqualTo(200);
+        assertThat(ownerCheck(teamB.getId(), accounts.login("owner-b"), null).statusCode()).isEqualTo(200);
         assertThat(membershipRows()).isEqualTo(before);
     }
 
     @Test
     void requestWithoutValidSessionIsRejected() throws Exception {
-        Long ownerId = register("owner-wu");
-        Long memberId = register("member-zheng");
+        Long ownerId = accounts.register("owner-wu");
+        Long memberId = accounts.register("member-zheng");
         Team team = newTeam("团队A", ownerId);
         insertMembership(team.getId(), memberId, TeamMembershipStatus.ACTIVE);
         List<Map<String, Object>> before = membershipRows();
 
-        // 无会话。
-        HttpResponse<String> anonymous = manageMembership(team.getId(), null, memberId);
+        // 无会话 Cookie。
+        HttpResponse<String> anonymous = ownerCheck(team.getId(), null, null);
         assertThat(anonymous.statusCode()).isEqualTo(401);
         JsonNode anonymousBody = objectMapper.readTree(anonymous.body());
         assertThat(anonymousBody.path("code").asText()).isEqualTo("401");
         assertThat(anonymousBody.path("data").isNull()).isTrue();
 
         // 无效会话 Cookie。
-        HttpResponse<String> invalid = manageMembership(team.getId(), "00000000000000000000000000000000", memberId);
+        HttpResponse<String> invalid = ownerCheck(team.getId(), "00000000000000000000000000000000", null);
         assertThat(invalid.statusCode()).isEqualTo(401);
 
         // 身份只来自服务端会话：普通成员带请求头自报负责人编号不能冒充负责人。
-        HttpResponse<String> forged = manageMembership(team.getId(), login("member-zheng"), memberId,
+        HttpResponse<String> forged = ownerCheck(team.getId(), accounts.login("member-zheng"),
                 Map.of("X-Account-Id", String.valueOf(ownerId), "accountId", String.valueOf(ownerId)));
         assertThat(forged.statusCode()).isEqualTo(403);
 
@@ -186,25 +204,14 @@ class OwnerMembershipAccessTest {
 
     @Test
     void unknownTeamIsRejectedWithoutRevealingWhetherItExists() throws Exception {
-        Long ownerId = register("owner-feng");
-        Long targetId = register("target-chen");
+        Long ownerId = accounts.register("owner-feng");
         newTeam("团队A", ownerId);
 
-        HttpResponse<String> response = manageMembership(999_999L, login("owner-feng"), targetId);
+        // 沿用 05 的口径：不存在的团队与「不是该团队负责人」返回同一个 403，避免用响应区分团队是否存在。
+        HttpResponse<String> response = ownerCheck(999_999L, accounts.login("owner-feng"), null);
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(membershipRows()).isEmpty();
-    }
-
-    private Long register(String username) throws Exception {
-        String body = objectMapper.writeValueAsString(Map.of("username", username, "password", PASSWORD));
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url("/api/v1/auth/register")))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode()).isEqualTo(201);
-        return objectMapper.readTree(response.body()).path("data").path("id").asLong();
     }
 
     private Team newTeam(String name, Long ownerAccountId) {
@@ -230,10 +237,11 @@ class OwnerMembershipAccessTest {
         return count == null ? 0 : count;
     }
 
-    private String membershipStatus(Long teamId, Long accountId) {
-        return jdbcTemplate.queryForObject(
+    private TeamMembershipStatus membershipStatusOf(Long teamId, Long accountId) {
+        String status = jdbcTemplate.queryForObject(
                 "SELECT status FROM team_membership WHERE team_id = ? AND account_id = ?",
                 String.class, teamId, accountId);
+        return TeamMembershipStatus.valueOf(status);
     }
 
     /**
@@ -243,60 +251,27 @@ class OwnerMembershipAccessTest {
         return jdbcTemplate.queryForList(MEMBERSHIP_SNAPSHOT_SQL);
     }
 
-    private String login(String username) throws Exception {
-        String body = objectMapper.writeValueAsString(Map.of("username", username, "password", PASSWORD));
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url("/api/v1/auth/login")))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode()).isEqualTo(200);
-        String sessionId = extractSessionId(response);
-        assertThat(sessionId).isNotBlank();
-        return sessionId;
+    /**
+     * 构造带服务端会话的请求，供直接调用权限入口使用；会话里只放账号编号，与真实登录一致。
+     */
+    private HttpServletRequest requestWithSessionOf(Long accountId) {
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute(CurrentAccountService.SESSION_ACCOUNT_ID, accountId);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setSession(session);
+        return request;
     }
 
-    private HttpResponse<String> manageMembership(Long teamId, String sessionId, Long targetAccountId)
+    private HttpResponse<String> ownerCheck(Long teamId, String sessionId, Map<String, String> extraHeaders)
             throws Exception {
-        return manageMembership(teamId, sessionId, targetAccountId, Map.of());
-    }
-
-    private HttpResponse<String> manageMembership(Long teamId, String sessionId, Long targetAccountId,
-                                                  Map<String, String> extraHeaders) throws Exception {
-        String body = objectMapper.writeValueAsString(Map.of("targetAccountId", targetAccountId));
         HttpRequest.Builder builder = HttpRequest.newBuilder(
-                        URI.create(url("/api/v1/test/teams/" + teamId + "/membership-management")))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body));
+                URI.create(accounts.url("/api/v1/teams/" + teamId + "/owner-check"))).GET();
         if (sessionId != null) {
             builder.header("Cookie", "JSESSIONID=" + sessionId);
         }
-        extraHeaders.forEach(builder::header);
-        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private HttpResponse<String> ownerCheck(Long teamId, String sessionId) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(
-                URI.create(url("/api/v1/teams/" + teamId + "/owner-check"))).GET();
-        if (sessionId != null) {
-            builder.header("Cookie", "JSESSIONID=" + sessionId);
+        if (extraHeaders != null) {
+            extraHeaders.forEach(builder::header);
         }
         return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private String extractSessionId(HttpResponse<String> response) {
-        List<String> setCookies = response.headers().allValues("set-cookie");
-        for (String cookie : setCookies) {
-            if (cookie.startsWith("JSESSIONID=")) {
-                String value = cookie.substring("JSESSIONID=".length());
-                int separator = value.indexOf(';');
-                return separator < 0 ? value : value.substring(0, separator);
-            }
-        }
-        return null;
-    }
-
-    private String url(String path) {
-        return "http://localhost:" + port + path;
     }
 }
