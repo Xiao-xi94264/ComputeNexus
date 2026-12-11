@@ -21,6 +21,16 @@ public enum ErrorCode {
     INVALID_INPUT("INVALID_INPUT", 400),
     /** 算力租赁方案：指定编号的方案不存在。 */
     OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404),
+    /** 管理员接口：未登录或会话无效（规格第 4 节）。 */
+    ADMIN_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+    /**
+     * 管理员接口：已登录但没有管理员权限（规格第 4 节）。
+     *
+     * <p>code 为 {@code FORBIDDEN}，与通用码 {@link #FORBIDDEN}（code 为 {@code 403}）同状态码、
+     * 不同 code：管理员接口按规格第 4 节返回符号码，{@code /auth/me} 与 {@code /owner-check}
+     * 等地基入口继续返回数字码，两者并存以免改变既有行为。
+     */
+    ADMIN_FORBIDDEN("FORBIDDEN", 403),
 
     /** AI 推荐：选型需求不存在或不属于当前账号（规格第 4 节，按不可见处理）。 */
     DEMAND_NOT_FOUND("DEMAND_NOT_FOUND", 404),
