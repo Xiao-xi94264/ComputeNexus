@@ -52,7 +52,17 @@ public class CurrentAccountService {
      * 需要登录的入口使用：取不到当前账号即抛出 401。
      */
     public Account requireCurrentAccount(HttpServletRequest request) {
+        return requireCurrentAccount(request, ErrorCode.UNAUTHORIZED);
+    }
+
+    /**
+     * 需要登录的入口使用：取不到当前账号时按调用方给定的错误码抛出。
+     *
+     * <p>地基入口用数字码 {@code 401}；各功能规格第 4 节要求符号码（如 {@code AUTH_REQUIRED}），
+     * 由对应入口传入自己的错误码，会话读取规则保持一致。
+     */
+    public Account requireCurrentAccount(HttpServletRequest request, ErrorCode missingSessionCode) {
         return findCurrentAccount(request)
-                .orElseThrow(() -> new BizException(ErrorCode.UNAUTHORIZED, SESSION_REQUIRED_MESSAGE));
+                .orElseThrow(() -> new BizException(missingSessionCode, SESSION_REQUIRED_MESSAGE));
     }
 }
