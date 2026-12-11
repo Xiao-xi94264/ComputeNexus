@@ -4,7 +4,7 @@ package com.computenexus.domain;
  * 团队成员关系状态。取值沿用词汇表：有效成员、已退出、已移除、账号已禁用。
  * 只有 {@link #ACTIVE} 表示当前有效成员，其余状态都已失去所属团队的成员权限。
  */
-public enum TeamMemberStatus {
+public enum TeamMembershipStatus {
 
     /** 有效成员：当前在所属团队享有成员权限。 */
     ACTIVE,

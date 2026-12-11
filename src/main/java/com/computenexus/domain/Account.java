@@ -16,7 +16,8 @@ public class Account {
     private String passwordHash;
 
     /**
-     * 平台管理员标记，默认 false。只表示数据维护权限，不授予任何团队的负责人权限。
+     * 管理员标记，默认 false。只表示数据维护权限，不授予任何团队的负责人权限。
+     * 列名由字段名派生为 is_admin。
      */
     private boolean isAdmin;
 

@@ -3,19 +3,19 @@ package com.computenexus.service;
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Account;
-import com.computenexus.domain.TeamMember;
-import com.computenexus.mapper.TeamMemberRepository;
+import com.computenexus.domain.TeamMembership;
+import com.computenexus.mapper.TeamMembershipRepository;
 import com.computenexus.mapper.TeamRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 权限校验服务：平台管理员、指定团队的团队负责人、指定团队的有效普通成员。
+ * 权限校验服务：管理员、指定团队的团队负责人、指定团队的有效成员。
  * 只回答「某个账号在某个团队内是否具备该身份」，不改变任何数据。
  *
- * 三类身份互相独立：管理员标记不授予任何团队的负责人权限；
+ * 三类身份互相独立：管理员标记不授予任何团队的负责人权限，也不授予成员权限；
  * 团队负责人由 {@code team.owner_account_id} 判定，不要求同时存在成员关系；
- * 普通成员只认状态为 ACTIVE 的团队成员关系。
+ * 成员身份只认状态为 ACTIVE 的团队成员关系。
  */
 @Service
 public class PermissionService {
@@ -28,17 +28,17 @@ public class PermissionService {
 
     private final TeamRepository teamRepository;
 
-    private final TeamMemberRepository teamMemberRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
 
-    public PermissionService(TeamRepository teamRepository, TeamMemberRepository teamMemberRepository) {
+    public PermissionService(TeamRepository teamRepository, TeamMembershipRepository teamMembershipRepository) {
         this.teamRepository = teamRepository;
-        this.teamMemberRepository = teamMemberRepository;
+        this.teamMembershipRepository = teamMembershipRepository;
     }
 
     /**
-     * 平台管理员校验：只看账号上的管理员标记。
+     * 管理员校验：只看账号上的管理员标记。
      */
-    public boolean isPlatformAdmin(Account account) {
+    public boolean isAdmin(Account account) {
         return account != null && account.isAdmin();
     }
 
@@ -57,23 +57,23 @@ public class PermissionService {
     }
 
     /**
-     * 指定团队的有效普通成员校验：只认该团队与账号组合下状态为 ACTIVE 的成员关系。
+     * 指定团队的有效成员校验：只认该团队与账号组合下状态为 ACTIVE 的成员关系。
      */
     @Transactional(readOnly = true)
-    public boolean isActiveTeamMember(Long teamId, Long accountId) {
+    public boolean isActiveMember(Long teamId, Long accountId) {
         if (teamId == null || accountId == null) {
             return false;
         }
-        return teamMemberRepository.findByTeamIdAndAccountId(teamId, accountId)
-                .filter(TeamMember::isActive)
+        return teamMembershipRepository.findByTeamIdAndAccountId(teamId, accountId)
+                .filter(TeamMembership::isActive)
                 .isPresent();
     }
 
     /**
      * 需要管理员权限的入口使用。
      */
-    public void requirePlatformAdmin(Account account) {
-        if (!isPlatformAdmin(account)) {
+    public void requireAdmin(Account account) {
+        if (!isAdmin(account)) {
             throw new BizException(ErrorCode.FORBIDDEN, ADMIN_REQUIRED_MESSAGE);
         }
     }
@@ -89,11 +89,11 @@ public class PermissionService {
     }
 
     /**
-     * 需要指定团队有效成员权限的入口使用。
+     * 需要指定团队有效成员权限的入口使用。管理员与团队负责人身份都不豁免本校验。
      */
     @Transactional(readOnly = true)
-    public void requireActiveTeamMember(Long teamId, Long accountId) {
-        if (!isActiveTeamMember(teamId, accountId)) {
+    public void requireActiveMember(Long teamId, Long accountId) {
+        if (!isActiveMember(teamId, accountId)) {
             throw new BizException(ErrorCode.FORBIDDEN, TEAM_MEMBER_REQUIRED_MESSAGE);
         }
     }

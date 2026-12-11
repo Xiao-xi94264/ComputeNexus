@@ -4,7 +4,7 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Account;
 import com.computenexus.domain.Team;
-import com.computenexus.domain.TeamMemberStatus;
+import com.computenexus.domain.TeamMembershipStatus;
 import com.computenexus.service.AccountService;
 import com.computenexus.service.PermissionService;
 import com.computenexus.service.TeamService;
@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 数据库为真实 H2 + Flyway 迁移，管理员标记与团队成员关系按票面要求直接写入测试库。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class BasePermissionTest {
+class PermissionCheckTest {
 
     private static final String PASSWORD = "S3cret!Pass";
 
@@ -73,7 +73,7 @@ class BasePermissionTest {
     @BeforeEach
     @AfterEach
     void cleanPermissionTables() {
-        jdbcTemplate.update("DELETE FROM team_member");
+        jdbcTemplate.update("DELETE FROM team_membership");
         jdbcTemplate.update("DELETE FROM team");
         jdbcTemplate.update("DELETE FROM account");
     }
@@ -104,13 +104,28 @@ class BasePermissionTest {
     }
 
     @Test
+    void sessionPointingToDeletedAccountIsRejected() throws Exception {
+        Long ownerId = register("owner-zhang");
+        Long vanishedId = register("vanished");
+        Long teamId = newTeam("团队A", ownerId).getId();
+
+        // 会话仍然有效，但会话指向的账号已被删除：按未登录处理。
+        String sessionId = login("vanished");
+        jdbcTemplate.update("DELETE FROM account WHERE id = ?", vanishedId);
+
+        HttpResponse<String> response = ownerCheck(teamId, sessionId, null);
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(objectMapper.readTree(response.body()).path("code").asText()).isEqualTo("401");
+    }
+
+    @Test
     void ownerCheckAllowsOnlyOwnerOfThatTeam() throws Exception {
         Long ownerA = register("owner-a");
         Long ownerB = register("owner-b");
         Long member = register("member-m");
         Team teamA = newTeam("团队A", ownerA);
         Team teamB = newTeam("团队B", ownerB);
-        insertMembership(teamA.getId(), member, TeamMemberStatus.ACTIVE);
+        insertMembership(teamA.getId(), member, TeamMembershipStatus.ACTIVE);
 
         // 负责人访问本团队：200，返回最小 Result。
         HttpResponse<String> ownTeam = ownerCheck(teamA.getId(), login("owner-a"), null);
@@ -124,7 +139,7 @@ class BasePermissionTest {
         assertThat(otherTeam.statusCode()).isEqualTo(403);
         assertThat(objectMapper.readTree(otherTeam.body()).path("code").asText()).isEqualTo("403");
 
-        // 有效普通成员访问所属团队的负责人验证入口：403，成员关系不授予负责人权限。
+        // 有效成员访问所属团队的负责人验证入口：403，成员关系不授予负责人权限。
         HttpResponse<String> memberOnOwnTeam = ownerCheck(teamA.getId(), login("member-m"), null);
         assertThat(memberOnOwnTeam.statusCode()).isEqualTo(403);
         assertThat(objectMapper.readTree(memberOnOwnTeam.body()).path("code").asText()).isEqualTo("403");
@@ -139,23 +154,23 @@ class BasePermissionTest {
     }
 
     @Test
-    void platformAdminPassesAdminCheckButIsNotTeamOwner() throws Exception {
+    void adminPassesAdminCheckButIsNotTeamOwner() throws Exception {
         Long ownerId = register("owner-c");
         Long adminId = register("platform-admin");
-        markPlatformAdmin(adminId);
+        markAdmin(adminId);
         Team team = newTeam("团队C", ownerId);
 
         Account admin = accountService.findById(adminId).orElseThrow();
         Account owner = accountService.findById(ownerId).orElseThrow();
 
         // 管理员标记只影响管理员校验，不影响团队负责人校验。
-        assertThat(permissionService.isPlatformAdmin(admin)).isTrue();
-        assertThat(permissionService.isPlatformAdmin(owner)).isFalse();
+        assertThat(permissionService.isAdmin(admin)).isTrue();
+        assertThat(permissionService.isAdmin(owner)).isFalse();
         assertThat(permissionService.isTeamOwner(team.getId(), adminId)).isFalse();
 
         // 可复用的管理员校验：管理员放行，非管理员返回 403。
-        permissionService.requirePlatformAdmin(admin);
-        assertThatThrownBy(() -> permissionService.requirePlatformAdmin(owner))
+        permissionService.requireAdmin(admin);
+        assertThatThrownBy(() -> permissionService.requireAdmin(owner))
                 .isInstanceOf(BizException.class)
                 .satisfies(ex -> assertThat(((BizException) ex).getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 
@@ -170,36 +185,41 @@ class BasePermissionTest {
     }
 
     @Test
-    void activeMemberCheckRejectsInactiveAndOtherTeamRelations() throws Exception {
+    void activeMemberCheckRejectsInactiveAndOtherTeamRelationships() throws Exception {
         Long ownerId = register("owner-d");
         Long memberId = register("member-n");
         Team teamA = newTeam("团队A", ownerId);
         Team teamB = newTeam("团队B", ownerId);
-        insertMembership(teamA.getId(), memberId, TeamMemberStatus.ACTIVE);
+        insertMembership(teamA.getId(), memberId, TeamMembershipStatus.ACTIVE);
 
         // 有效成员通过成员校验。
-        assertThat(permissionService.isActiveTeamMember(teamA.getId(), memberId)).isTrue();
-        permissionService.requireActiveTeamMember(teamA.getId(), memberId);
+        assertThat(permissionService.isActiveMember(teamA.getId(), memberId)).isTrue();
+        permissionService.requireActiveMember(teamA.getId(), memberId);
 
         // 同一账号在其他团队没有成员关系时被拒绝。
-        assertThat(permissionService.isActiveTeamMember(teamB.getId(), memberId)).isFalse();
-        assertThatThrownBy(() -> permissionService.requireActiveTeamMember(teamB.getId(), memberId))
+        assertThat(permissionService.isActiveMember(teamB.getId(), memberId)).isFalse();
+        assertThatThrownBy(() -> permissionService.requireActiveMember(teamB.getId(), memberId))
                 .isInstanceOf(BizException.class)
                 .satisfies(ex -> assertThat(((BizException) ex).getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
 
-        // 负责人通过负责人校验，但不因负责人身份自动成为有效普通成员。
+        // 负责人通过负责人校验，但不因负责人身份自动成为有效成员。
         assertThat(permissionService.isTeamOwner(teamA.getId(), ownerId)).isTrue();
-        assertThat(permissionService.isActiveTeamMember(teamA.getId(), ownerId)).isFalse();
+        assertThat(permissionService.isActiveMember(teamA.getId(), ownerId)).isFalse();
 
-        // 关系失效（已退出）后不再通过成员校验。
-        jdbcTemplate.update("UPDATE team_member SET status = ? WHERE team_id = ? AND account_id = ?",
-                TeamMemberStatus.LEFT.name(), teamA.getId(), memberId);
-        assertThat(permissionService.isActiveTeamMember(teamA.getId(), memberId)).isFalse();
-        assertThatThrownBy(() -> permissionService.requireActiveTeamMember(teamA.getId(), memberId))
-                .isInstanceOf(BizException.class);
+        // 关系失效后不再通过成员校验：已退出、已移除、账号已禁用。
+        for (TeamMembershipStatus inactive : List.of(TeamMembershipStatus.LEFT,
+                TeamMembershipStatus.REMOVED, TeamMembershipStatus.ACCOUNT_DISABLED)) {
+            jdbcTemplate.update("UPDATE team_membership SET status = ? WHERE team_id = ? AND account_id = ?",
+                    inactive.name(), teamA.getId(), memberId);
+            assertThat(permissionService.isActiveMember(teamA.getId(), memberId))
+                    .as("状态 %s 不应通过成员校验", inactive)
+                    .isFalse();
+            assertThatThrownBy(() -> permissionService.requireActiveMember(teamA.getId(), memberId))
+                    .isInstanceOf(BizException.class);
+        }
 
         // 不存在的团队同样被拒绝。
-        assertThat(permissionService.isActiveTeamMember(999_999L, memberId)).isFalse();
+        assertThat(permissionService.isActiveMember(999_999L, memberId)).isFalse();
         assertThat(permissionService.isTeamOwner(999_999L, ownerId)).isFalse();
     }
 
@@ -208,16 +228,27 @@ class BasePermissionTest {
         Long ownerId = register("owner-e");
         Long memberId = register("member-o");
         Team team = newTeam("团队E", ownerId);
-        insertMembership(team.getId(), memberId, TeamMemberStatus.ACTIVE);
+        insertMembership(team.getId(), memberId, TeamMembershipStatus.ACTIVE);
 
         // 同一团队与账号组合唯一。
-        assertThatThrownBy(() -> insertMembership(team.getId(), memberId, TeamMemberStatus.LEFT))
+        assertThatThrownBy(() -> insertMembership(team.getId(), memberId, TeamMembershipStatus.LEFT))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         // 团队成员关系指向的团队与账号都必须存在。
-        assertThatThrownBy(() -> insertMembership(999_999L, memberId, TeamMemberStatus.ACTIVE))
+        assertThatThrownBy(() -> insertMembership(999_999L, memberId, TeamMembershipStatus.ACTIVE))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> insertMembership(team.getId(), 999_999L, TeamMemberStatus.ACTIVE))
+        assertThatThrownBy(() -> insertMembership(team.getId(), 999_999L, TeamMembershipStatus.ACTIVE))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void membershipRequiresExplicitStatus() throws Exception {
+        Long ownerId = register("owner-f");
+        Team team = newTeam("团队F", ownerId);
+
+        // status 无默认值：漏写状态不能悄悄变成有效成员。
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "INSERT INTO team_membership (team_id, account_id) VALUES (?, ?)", team.getId(), ownerId))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -239,12 +270,12 @@ class BasePermissionTest {
     /**
      * 管理员标记写入真实测试数据库；正式种子数据由 06 票负责。
      */
-    private void markPlatformAdmin(Long accountId) {
+    private void markAdmin(Long accountId) {
         jdbcTemplate.update("UPDATE account SET is_admin = TRUE WHERE id = ?", accountId);
     }
 
-    private void insertMembership(Long teamId, Long accountId, TeamMemberStatus status) {
-        jdbcTemplate.update("INSERT INTO team_member (team_id, account_id, status) VALUES (?, ?, ?)",
+    private void insertMembership(Long teamId, Long accountId, TeamMembershipStatus status) {
+        jdbcTemplate.update("INSERT INTO team_membership (team_id, account_id, status) VALUES (?, ?, ?)",
                 teamId, accountId, status.name());
     }
 

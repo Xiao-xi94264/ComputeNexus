@@ -7,7 +7,7 @@ import org.springframework.data.annotation.Id;
  * 表示用户与团队之间用于判断当前成员身份及状态的关系；同一团队与账号组合唯一。
  * 团队负责人身份记录在 {@code team.owner_account_id}，不要求同时存在一条成员关系。
  */
-public class TeamMember {
+public class TeamMembership {
 
     @Id
     private Long id;
@@ -16,12 +16,12 @@ public class TeamMember {
 
     private Long accountId;
 
-    private TeamMemberStatus status;
+    private TeamMembershipStatus status;
 
-    public TeamMember() {
+    public TeamMembership() {
     }
 
-    public TeamMember(Long teamId, Long accountId, TeamMemberStatus status) {
+    public TeamMembership(Long teamId, Long accountId, TeamMembershipStatus status) {
         this.teamId = teamId;
         this.accountId = accountId;
         this.status = status;
@@ -31,7 +31,7 @@ public class TeamMember {
      * 是否为有效成员：只有 ACTIVE 状态享有所属团队的成员权限。
      */
     public boolean isActive() {
-        return status == TeamMemberStatus.ACTIVE;
+        return status == TeamMembershipStatus.ACTIVE;
     }
 
     public Long getId() {
@@ -58,11 +58,11 @@ public class TeamMember {
         this.accountId = accountId;
     }
 
-    public TeamMemberStatus getStatus() {
+    public TeamMembershipStatus getStatus() {
         return status;
     }
 
-    public void setStatus(TeamMemberStatus status) {
+    public void setStatus(TeamMembershipStatus status) {
         this.status = status;
     }
 }
