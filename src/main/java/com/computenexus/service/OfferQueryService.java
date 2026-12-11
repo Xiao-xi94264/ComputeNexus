@@ -10,6 +10,7 @@ import com.computenexus.domain.ReferenceQuote;
 import com.computenexus.dto.OfferDetail;
 import com.computenexus.dto.OfferListItem;
 import com.computenexus.dto.OfferQuoteView;
+import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.mapper.OfferRepository;
 import org.springframework.stereotype.Service;
@@ -27,15 +28,6 @@ import java.util.List;
  */
 @Service
 public class OfferQueryService {
-
-    /** 默认页码。 */
-    private static final int DEFAULT_PAGE = 1;
-
-    /** 默认单页条数。 */
-    private static final int DEFAULT_PAGE_SIZE = 20;
-
-    /** 单页最多条数。 */
-    private static final int MAX_PAGE_SIZE = 100;
 
     private static final String OFFER_NOT_FOUND_MESSAGE = "算力租赁方案不存在";
 
@@ -60,22 +52,18 @@ public class OfferQueryService {
      */
     public PageResponse<OfferListItem> listPublicOffers(String gpuModel, String gpuCount, String page,
                                                         String pageSize) {
-        int requestedPage = parsePage(page);
-        int requestedPageSize = parsePageSize(pageSize);
+        PageQuery pageQuery = PageQuery.of(page, pageSize);
         String modelFilter = blankToNull(gpuModel);
         Integer countFilter = parseGpuCount(gpuCount);
 
         long totalItems = offerRepository.countPublicOffers(modelFilter, countFilter);
-        int totalPages = totalItems == 0 ? 0 : (int) ((totalItems + requestedPageSize - 1) / requestedPageSize);
-
-        // 页码可能很大，偏移量用 long 计算，避免乘法溢出成负数而落到第一页。
-        long offset = (long) (requestedPage - 1) * requestedPageSize;
         List<OfferListItem> items = offerRepository
-                .findPublicOffers(modelFilter, countFilter, requestedPageSize, offset)
+                .findPublicOffers(modelFilter, countFilter, pageQuery.pageSize(), pageQuery.offset())
                 .stream()
                 .map(this::toListItem)
                 .toList();
-        return new PageResponse<>(items, requestedPage, requestedPageSize, totalItems, totalPages);
+        return new PageResponse<>(items, pageQuery.page(), pageQuery.pageSize(), totalItems,
+                pageQuery.totalPages(totalItems));
     }
 
     /**
@@ -129,31 +117,6 @@ public class OfferQueryService {
             return null;
         }
         return offer.getRentalEntryUrl();
-    }
-
-    private int parsePage(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return DEFAULT_PAGE;
-        }
-        int value = parseInt(raw, "页码必须是大于 0 的整数");
-        if (value < 1) {
-            throw invalidInput("页码必须从 1 开始");
-        }
-        return value;
-    }
-
-    private int parsePageSize(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return DEFAULT_PAGE_SIZE;
-        }
-        int value = parseInt(raw, "分页大小必须是大于 0 的整数");
-        if (value < 1) {
-            throw invalidInput("分页大小必须大于 0");
-        }
-        if (value > MAX_PAGE_SIZE) {
-            throw invalidInput("分页大小不能超过 " + MAX_PAGE_SIZE);
-        }
-        return value;
     }
 
     private Integer parseGpuCount(String raw) {
