@@ -21,7 +21,7 @@ Blocked by: 无
 
 ## Answer
 
-实现提交：`b53ab5a`（foundation-01: 建立可运行的后端工程骨架）。
+实现提交：`16ae8bd`（foundation-01: 建立可运行的后端工程骨架）。
 
 - 技术栈：Java 17 + Spring Boot 3.2.5 + H2 + Flyway + Spring Data JDBC + JUnit 5。
 - 探活：`GET /actuator/health` 与自定义 `GET /api/v1/health` 均返回成功。
