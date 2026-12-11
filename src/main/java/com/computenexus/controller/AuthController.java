@@ -1,13 +1,13 @@
 package com.computenexus.controller;
 
 import com.computenexus.common.BizException;
-import com.computenexus.common.ErrorCode;
 import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.AccountResponse;
 import com.computenexus.dto.LoginRequest;
 import com.computenexus.dto.RegisterRequest;
 import com.computenexus.service.AccountService;
+import com.computenexus.service.CurrentAccountService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.http.HttpStatus;
@@ -18,25 +18,21 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Optional;
-
 /**
  * 认证接口。注册成功返回 201，登录成功返回 200，业务异常在 controller 内捕获转为统一返回体。
- * 登录态只由服务端 Servlet 会话承载，会话中仅保存账号编号。
+ * 登录态只由服务端 Servlet 会话承载，会话中仅保存账号编号；当前账号读取复用 {@link CurrentAccountService}。
  */
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
-    /** 会话中保存账号编号的属性名。 */
-    public static final String SESSION_ACCOUNT_ID = "computenexus.accountId";
-
-    private static final String SESSION_REQUIRED_MESSAGE = "未登录或会话已失效";
-
     private final AccountService accountService;
 
-    public AuthController(AccountService accountService) {
+    private final CurrentAccountService currentAccountService;
+
+    public AuthController(AccountService accountService, CurrentAccountService currentAccountService) {
         this.accountService = accountService;
+        this.currentAccountService = currentAccountService;
     }
 
     @PostMapping("/register")
@@ -64,20 +60,13 @@ public class AuthController {
 
     @GetMapping("/me")
     public ResponseEntity<Result<AccountResponse>> me(HttpServletRequest httpRequest) {
-        // 身份只从服务端会话读取，不接受请求参数或请求头自带身份。
-        HttpSession session = httpRequest.getSession(false);
-        Object accountId = session == null ? null : session.getAttribute(SESSION_ACCOUNT_ID);
-        if (!(accountId instanceof Long id)) {
-            return unauthorized();
+        try {
+            // 身份只从服务端会话读取，不接受请求参数或请求头自带身份。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest);
+            return ResponseEntity.ok(Result.success(publicAccount(account)));
+        } catch (BizException e) {
+            return failure(e);
         }
-
-        Optional<Account> account = accountService.findById(id);
-        if (account.isEmpty()) {
-            // 会话指向的账号已不存在，按未登录处理并清掉会话身份。
-            session.invalidate();
-            return unauthorized();
-        }
-        return ResponseEntity.ok(Result.success(publicAccount(account.get())));
     }
 
     /**
@@ -90,16 +79,11 @@ public class AuthController {
         } else {
             httpRequest.changeSessionId();
         }
-        session.setAttribute(SESSION_ACCOUNT_ID, accountId);
+        session.setAttribute(CurrentAccountService.SESSION_ACCOUNT_ID, accountId);
     }
 
     private AccountResponse publicAccount(Account account) {
         return new AccountResponse(account.getId(), account.getUsername());
-    }
-
-    private ResponseEntity<Result<AccountResponse>> unauthorized() {
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(Result.failure(ErrorCode.UNAUTHORIZED, SESSION_REQUIRED_MESSAGE));
     }
 
     private <T> ResponseEntity<Result<T>> failure(BizException e) {
