@@ -20,7 +20,18 @@ public enum ErrorCode {
     /** 算力租赁方案：入参不合法（分页越界、编号非数字等）。 */
     INVALID_INPUT("INVALID_INPUT", 400),
     /** 算力租赁方案：指定编号的方案不存在。 */
-    OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404);
+    OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404),
+
+    /** 团队预算：团队不存在，或当前账号不在该团队的预算查看范围内（不区分两者，避免探测团队）。 */
+    TEAM_NOT_FOUND("TEAM_NOT_FOUND", 404),
+    /** 团队预算：团队在查看范围内，但尚未配置团队预算。 */
+    BUDGET_NOT_FOUND("BUDGET_NOT_FOUND", 404),
+    /** 团队预算：未登录或会话无效（规格第 4 节）。 */
+    BUDGET_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+    /** 团队预算：已登录，但不具备修改额度或读取完整流水的权限（规格第 4 节）。 */
+    BUDGET_FORBIDDEN("FORBIDDEN", 403),
+    /** 团队预算：金额为空或为负数（规格第 4 节）。 */
+    INVALID_AMOUNT("INVALID_AMOUNT", 422);
 
     private final String code;
     private final int httpStatus;
