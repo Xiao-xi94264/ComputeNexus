@@ -1,16 +1,16 @@
 package com.computenexus.dto;
 
 /**
- * 注册成功响应体：仅包含账号公开字段（编号、用户名）。
- * 不包含密码、盐或哈希。
+ * 账号公开信息响应体：只包含编号与用户名，供登录成功与当前身份读取复用。
+ * 不包含密码、盐或哈希，也不包含任何会话凭据。
  */
-public class RegisterResponse {
+public class AccountResponse {
 
     private final Long id;
 
     private final String username;
 
-    public RegisterResponse(Long id, String username) {
+    public AccountResponse(Long id, String username) {
         this.id = id;
         this.username = username;
     }

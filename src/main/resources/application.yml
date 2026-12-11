@@ -10,6 +10,14 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+server:
+  servlet:
+    session:
+      cookie:
+        # 会话 Cookie 禁止脚本读取；HTTPS 部署时通过 SESSION_COOKIE_SECURE=true 启用 Secure。
+        http-only: true
+        secure: ${SESSION_COOKIE_SECURE:false}
+
 management:
   endpoints:
     web:
