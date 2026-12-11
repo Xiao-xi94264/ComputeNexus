@@ -1,0 +1,5 @@
+# 分层目录占位
+
+本目录用于 mapper 层（数据访问，Spring Data JDBC repository）。骨架票阶段仅用 JdbcTemplate 验证连接，保留空目录以固定分层结构。
+
+后续业务票将在此新增 Repository 接口。

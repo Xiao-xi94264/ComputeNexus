@@ -1,7 +1,8 @@
 package com.computenexus.common;
 
 /**
- * 业务异常。携带 {@link ErrorCode} 与原因，由全局异常处理器统一转为 {@link Result}。
+ * 业务异常。携带 {@link ErrorCode} 与原因，供上层按需捕获并转为 {@link Result}。
+ * （全局异常处理器属后续票范围，本骨架票不实现。）
  */
 public class BizException extends RuntimeException {
 

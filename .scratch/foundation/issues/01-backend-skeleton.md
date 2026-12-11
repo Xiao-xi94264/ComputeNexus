@@ -2,7 +2,7 @@
 
 Type: task
 Status: resolved
-Blocked by: 无
+Blocked by: none
 
 ## 目标
 
@@ -28,7 +28,7 @@ Blocked by: 无
 - 迁移：Flyway `V1__init.sql` 建立 `project` 骨架表，`flyway_schema_history` 可查。
 - 读项目数据：`JdbcTemplate` 通过既有数据源连接读写 `project`。
 - 公共组件：`Result` / `ErrorCode` / `BizException` / `ClockProvider`（`common` 包）。
-- 分层：`controller / service / mapper / domain / dto / common` 已建立目录骨架。
+- 分层：`controller / service / mapper / domain / dto / common` 六层目录已建立（`.gitkeep` 占位，`controller`/`common` 已有代码）。
 - `mvn clean verify` 零失败，共 9 个测试通过。
 
 ## TDD 证据
