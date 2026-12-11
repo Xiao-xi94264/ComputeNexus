@@ -10,6 +10,12 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+computenexus:
+  seed:
+    # 演示种子数据只在显式启用 demo profile 时加载（--spring.profiles.active=demo）。
+    # 演示账号密码必须由外部配置提供，仓库内不保存明文；默认留空，未配置时种子入口直接失败。
+    demo-password: ${DEMO_SEED_PASSWORD:}
+
 server:
   servlet:
     session:
