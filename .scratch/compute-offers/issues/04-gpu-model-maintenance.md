@@ -52,7 +52,13 @@ GPU 型号维护、控制台、验收。
 
 ### 共享错误码与并行票
 
-`ErrorCode` 新增三个常量：`INVALID_SOURCE`（422）、`DUPLICATE_RECORD`（409）、`GPU_MODEL_NOT_FOUND`（404）。前两个与 2-3 平台登记共用，合并时以本票常量为唯一来源、只核对 httpStatus 与 code 拼写，不应重复声明；2-3 工作树（`D:/Code/ComputeNexus-wt/compute-offers-03`）当前尚无相关代码，`ErrorCode.java` 的既有常量（含并行票恢复的管理员错误码）均保持原样。
+`ErrorCode` 新增三个常量：`INVALID_SOURCE`（422）、`DUPLICATE_RECORD`（409）、`GPU_MODEL_NOT_FOUND`（404）；既有的数字通用码、`ADMIN_*`、`DEMAND_*` 均保持原样。
+
+与 2-3 的合并核对（按分支实查，非推测）：
+
+- `compute-offers-03` 分支（`6c56123`）已在 `OFFER_NOT_FOUND` 之后自行声明 `INVALID_SOURCE("INVALID_SOURCE", 422)`，与本票声明的 code 与 httpStatus 完全一致，但插入位置不同。两处插入互不重叠，`git merge` 可能不报冲突却留下**重复枚举常量**，合并后必须只保留一个，并合并两侧注释（2-3 写明平台/型号/方案/报价/入口共用，本票写明判定由 `SourceLinkValidator` 提供）。
+- `DUPLICATE_RECORD` 为 2-3 未使用（其平台判重用 `PLATFORM_EXISTS`），无冲突。
+- 来源校验实现也不一致：2-3 在 `PlatformRegistrationService.requireCompliantSourceUrl` 内先 `trimToNull` 再校验（接受首尾空白），本票 `SourceLinkValidator` 拒绝任何空白。合并时应收敛到同一处实现（`SourceLinkValidator` 已按可复用写法提供），并统一空白口径；本票选择严格拒绝，理由见上文。
 
 ### 审查处置
 
