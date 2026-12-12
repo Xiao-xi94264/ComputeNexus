@@ -53,7 +53,22 @@ public enum ErrorCode {
      * <p>与管理员接口共用 wire 码 {@code AUTH_REQUIRED}，但各自独立声明：
      * 一个功能的错误码调整不应改变另一个功能的接口契约。
      */
-    DEMAND_AUTH_REQUIRED("AUTH_REQUIRED", 401);
+    DEMAND_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+
+    /** 团队预算：团队不存在，或当前账号不在该团队的预算查看范围内（不区分两者，避免探测团队）。 */
+    TEAM_NOT_FOUND("TEAM_NOT_FOUND", 404),
+    /** 团队预算：团队在查看范围内，但尚未配置团队预算。 */
+    BUDGET_NOT_FOUND("BUDGET_NOT_FOUND", 404),
+    /** 团队预算：未登录或会话无效（规格第 4 节）。 */
+    BUDGET_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+    /** 团队预算：已登录，但不具备修改额度或读取完整流水的权限（规格第 4 节）。 */
+    BUDGET_FORBIDDEN("FORBIDDEN", 403),
+    /** 团队预算：金额为空、为负数或小数位超过两位（规格第 4 节）。 */
+    INVALID_AMOUNT("INVALID_AMOUNT", 422),
+    /** 团队预算：新额度低于已确认支出与已占用预算之和（规格第 4 节）。 */
+    BUDGET_LIMIT_TOO_LOW("BUDGET_LIMIT_TOO_LOW", 409),
+    /** 团队预算：已固定币种被改写（规格第 4 节）。 */
+    CURRENCY_MISMATCH("CURRENCY_MISMATCH", 409);
 
     private final String code;
     private final int httpStatus;
