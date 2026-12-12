@@ -19,4 +19,11 @@ public interface ProjectRepository extends CrudRepository<Project, Long> {
     @Query("SELECT id, name, team_id FROM project "
             + "WHERE name = :name AND team_id = :teamId ORDER BY id LIMIT 1")
     Optional<Project> findFirstByNameAndTeamId(@Param("name") String name, @Param("teamId") Long teamId);
+
+    /**
+     * 按编号与所属团队查询项目，供项目预算入口校验项目归属。
+     * 项目属于其他团队、或历史项目没有团队归属时都查不到，由入口按项目不存在处理。
+     */
+    @Query("SELECT id, name, team_id FROM project WHERE id = :id AND team_id = :teamId")
+    Optional<Project> findByIdAndTeamId(@Param("id") Long id, @Param("teamId") Long teamId);
 }
