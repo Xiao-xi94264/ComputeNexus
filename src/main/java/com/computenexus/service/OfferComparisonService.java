@@ -99,14 +99,20 @@ public class OfferComparisonService {
 
         List<OfferComparisonItem> items = new ArrayList<>();
         for (Long id : uniqueIds.keySet()) {
-            CostEstimateResponse cost = costEstimateService.estimate(String.valueOf(id), costRequest);
-            Offer offer = offerQueryService.getPublicOffer(String.valueOf(id));
-            items.add(new OfferComparisonItem(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
-                    offer.getGpuCount(), offer.getConfiguration(), offer.getEntryStatus(),
-                    offerQueryService.publicRentalEntryUrl(offer), requirementMatches(request.getRequiredConditions()),
-                    cost, withinBudget(cost, budgetAmount, request.getBudgetCurrency())));
+            items.add(toComparisonItem(id, request, costRequest, budgetAmount));
         }
         return new OfferComparisonResponse(items);
+    }
+
+    private OfferComparisonItem toComparisonItem(long offerId, OfferComparisonRequest request,
+                                                 CostEstimateRequest costRequest, BigDecimal budgetAmount) {
+        // 复用费用估算入口：编号非法、方案不存在、非法用量的错误码与 01、02 票完全一致。
+        CostEstimateResponse cost = costEstimateService.estimate(String.valueOf(offerId), costRequest);
+        Offer offer = offerQueryService.getPublicOffer(String.valueOf(offerId));
+        return new OfferComparisonItem(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
+                offer.getGpuCount(), offer.getConfiguration(), offer.getEntryStatus(),
+                offerQueryService.publicRentalEntryUrl(offer), requirementMatches(request.getRequiredConditions()),
+                cost, withinBudget(cost, budgetAmount, request.getBudgetCurrency()));
     }
 
     /**
@@ -135,12 +141,13 @@ public class OfferComparisonService {
      * 预算符合判断：只比较同币种且预计总费用完整（报价有效、时长用量计费明细齐全）
      * 的方案；预计总费用小于或等于预算为符合，超过为不符合。缺费、待核验、历史报价
      * 或币种不同的方案返回 {@code null}，响应省略该标记。不做汇率换算。
+     * 币种按规格「同币种」口径取去除首尾空白后的精确相等，不做大小写或换算归一。
      */
     private Boolean withinBudget(CostEstimateResponse cost, BigDecimal budgetAmount, String budgetCurrency) {
         if (budgetAmount == null || cost.estimatedTotalCost() == null || cost.currency() == null) {
             return null;
         }
-        if (!cost.currency().trim().equalsIgnoreCase(budgetCurrency.trim())) {
+        if (!cost.currency().trim().equals(budgetCurrency.trim())) {
             return null;
         }
         return cost.estimatedTotalCost().compareTo(budgetAmount) <= 0;
