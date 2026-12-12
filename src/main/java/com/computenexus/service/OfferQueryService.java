@@ -83,7 +83,8 @@ public class OfferQueryService {
      *                      {@link ErrorCode#OFFER_NOT_FOUND}
      */
     public OfferDetail getOfferDetail(String offerId) {
-        Offer offer = requireOffer(parseOfferId(offerId));
+        long id = parseOfferId(offerId);
+        Offer offer = offerRepository.findOffer(id).orElseThrow(this::offerNotFound);
         return new OfferDetail(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getSourceUrl(), offer.getEntryStatus(),
                 publicRentalEntryUrl(offer), toQuoteView(offer.getLatestQuote(), clockProvider.now()));
@@ -93,7 +94,9 @@ public class OfferQueryService {
     public PageResponse<OfferQuoteView> listOfferQuotes(String offerId, String page, String pageSize) {
         long id = parseOfferId(offerId);
         PageQuery pageQuery = PageQuery.of(page, pageSize);
-        requireOffer(id);
+        if (!offerRepository.existsById(id)) {
+            throw offerNotFound();
+        }
 
         long totalItems = referenceQuoteRepository.countByOfferId(id);
         Instant now = clockProvider.now();
@@ -106,9 +109,8 @@ public class OfferQueryService {
                 pageQuery.totalPages(totalItems));
     }
 
-    private Offer requireOffer(long id) {
-        return offerRepository.findOffer(id)
-                .orElseThrow(() -> new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE));
+    private BizException offerNotFound() {
+        return new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE);
     }
 
     private OfferListItem toListItem(Offer offer, Instant now) {

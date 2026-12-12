@@ -161,7 +161,7 @@ class VerifiedQuoteRegistrationTest {
         String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
         long offerId = createOffer(adminSession, createPlatform(adminSession, null), createGpuModel(adminSession));
         registerQuote(adminSession, offerId, VERIFIED_AT, fullBillingDetail());
-        Instant expiresAt = Instant.parse("2026-12-13T04:00:00Z");
+        Instant expiresAt = VERIFIED_AT.plus(24, ChronoUnit.HOURS);
         String offerPath = "/api/v1/offers/" + offerId;
 
         when(clockProvider.now()).thenReturn(expiresAt.minusNanos(1));
@@ -189,9 +189,9 @@ class VerifiedQuoteRegistrationTest {
         String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
         long offerId = createOffer(adminSession, createPlatform(adminSession, 48), createGpuModel(adminSession));
         registerQuote(adminSession, offerId, VERIFIED_AT, fullBillingDetail());
-        Instant latestVerifiedAt = Instant.parse("2026-12-13T05:00:00Z");
+        Instant latestVerifiedAt = VERIFIED_AT.plus(25, ChronoUnit.HOURS);
         registerQuote(adminSession, offerId, latestVerifiedAt, fullBillingDetail());
-        when(clockProvider.now()).thenReturn(Instant.parse("2026-12-14T06:00:00Z"));
+        when(clockProvider.now()).thenReturn(VERIFIED_AT.plus(50, ChronoUnit.HOURS));
 
         String quotesPath = "/api/v1/offers/" + offerId + "/quotes";
         JsonNode firstPage = getData(quotesPath + "?pageSize=1");
@@ -203,7 +203,7 @@ class VerifiedQuoteRegistrationTest {
         JsonNode newer = firstPage.path("items").get(0);
         assertThat(newer.path("status").asText()).isEqualTo("VALID");
         assertThat(newer.path("verifiedAt").asText()).isEqualTo(latestVerifiedAt.toString());
-        assertThat(newer.path("expiresAt").asText()).isEqualTo("2026-12-15T05:00:00Z");
+        assertThat(newer.path("expiresAt").asText()).isEqualTo(latestVerifiedAt.plus(48, ChronoUnit.HOURS).toString());
 
         JsonNode secondPage = getData(quotesPath + "?page=2&pageSize=1");
         assertThat(secondPage.path("page").asInt()).isEqualTo(2);
@@ -211,7 +211,7 @@ class VerifiedQuoteRegistrationTest {
         JsonNode older = secondPage.path("items").get(0);
         assertThat(older.path("status").asText()).isEqualTo("HISTORICAL");
         assertThat(older.path("verifiedAt").asText()).isEqualTo(VERIFIED_AT.toString());
-        assertThat(older.path("expiresAt").asText()).isEqualTo("2026-12-14T04:00:00Z");
+        assertThat(older.path("expiresAt").asText()).isEqualTo(VERIFIED_AT.plus(48, ChronoUnit.HOURS).toString());
     }
 
     @Test
