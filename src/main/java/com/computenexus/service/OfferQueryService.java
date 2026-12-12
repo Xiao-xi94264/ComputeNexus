@@ -187,8 +187,9 @@ public class OfferQueryService {
 
     /**
      * 仅入口已确认可用时公开地址；尚未确认可用与已确认失效都只返回状态。
+     * 公开，供同一公开读路径的其他入口（如方案对比）共用同一可见性口径。
      */
-    private String publicRentalEntryUrl(Offer offer) {
+    public String publicRentalEntryUrl(Offer offer) {
         if (offer.getEntryStatus() != OfferEntryStatus.CONFIRMED_AVAILABLE) {
             return null;
         }
@@ -206,7 +207,11 @@ public class OfferQueryService {
         return value;
     }
 
-    private long parseOfferId(String raw) {
+    /**
+     * 解析方案编号字符串：必须是正整数，非法输入返回 {@link ErrorCode#INVALID_INPUT}。
+     * 公开，供同一公开读路径的其他入口（如方案对比去重）共用同一校验口径。
+     */
+    public long parseOfferId(String raw) {
         if (raw == null || raw.isBlank()) {
             throw invalidInput(OFFER_ID_MESSAGE);
         }
