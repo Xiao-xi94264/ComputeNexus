@@ -160,6 +160,22 @@ public enum ErrorCode {
     APPLICATION_NOT_FOUND("APPLICATION_NOT_FOUND", 404),
 
     /**
+     * 算力申请：提交或重提所引用的报价待核验或已过期，不能作为提交依据（规格第 2.1 节）。
+     *
+     * <p>初次提交使用可核验的有效报价；申请与快照都不写入，调用方需更新报价后重新提交。
+     */
+    QUOTE_UPDATE_REQUIRED("QUOTE_UPDATE_REQUIRED", 409),
+
+    /**
+     * 算力申请：提交入参不合法（规格第 4 节对提交接口声明 422 INVALID_INPUT）。
+     *
+     * <p>口径：编号缺失或非正整数、申请金额缺失、非数字、为负或超过两位小数、
+     * 租用时长缺失或非正数。code 与通用码 {@link #INVALID_INPUT}（400）相同但状态码不同，
+     * 按算力申请规格第 4 节单独声明，不改变其他入口的既有行为。
+     */
+    APPLICATION_INVALID_INPUT("INVALID_INPUT", 422),
+
+    /**
      * 费用登记：未登录或会话无效（规格第 4 节）。
      *
      * <p>与其他功能各自独立的同码常量一致：一个功能的错误码调整不应改变另一个功能的接口契约。

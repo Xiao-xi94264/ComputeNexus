@@ -6,23 +6,30 @@ import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
+import com.computenexus.dto.ApplicationSubmissionRequest;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.service.ApplicationSubmissionService;
 import com.computenexus.service.ComputeApplicationQueryService;
 import com.computenexus.service.CurrentAccountService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 算力申请查询接口。
+ * 算力申请接口：提交与查询。
  *
  * <p>身份只取服务端会话：未登录或会话无效返回 401 / {@code AUTH_REQUIRED}。
- * 查看范围由所属团队身份决定：负责人看所属团队，有效成员只看本人，没有团队身份返回 403 / {@code FORBIDDEN}。
+ * 提交以当前登录账号为申请人；查看范围由所属团队身份决定：负责人看所属团队，
+ * 有效成员只看本人，没有团队身份返回 403 / {@code FORBIDDEN}。
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -30,12 +37,35 @@ public class ApplicationController {
 
     private final CurrentAccountService currentAccountService;
 
+    private final ApplicationSubmissionService applicationSubmissionService;
+
     private final ComputeApplicationQueryService computeApplicationQueryService;
 
     public ApplicationController(CurrentAccountService currentAccountService,
+                                 ApplicationSubmissionService applicationSubmissionService,
                                  ComputeApplicationQueryService computeApplicationQueryService) {
         this.currentAccountService = currentAccountService;
+        this.applicationSubmissionService = applicationSubmissionService;
         this.computeApplicationQueryService = computeApplicationQueryService;
+    }
+
+    /**
+     * 提交算力申请：201 返回待审批申请与方案和报价快照；业务失败保持原状，无部分写入。
+     */
+    @PostMapping("/teams/{teamId}/applications")
+    public ResponseEntity<Result<ApplicationDetail>> submitApplication(
+            @PathVariable("teamId") String teamId,
+            @RequestBody ApplicationSubmissionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何输入以外的状态。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            ApplicationDetail detail = applicationSubmissionService.submit(teamId, request, account.getId());
+            return ResponseEntity.status(HttpStatus.CREATED).body(Result.success(detail));
+        } catch (BizException e) {
+            return failure(e);
+        }
     }
 
     @GetMapping("/teams/{teamId}/applications")
@@ -68,6 +98,15 @@ public class ApplicationController {
         } catch (BizException e) {
             return failure(e);
         }
+    }
+
+    /**
+     * 请求体缺失或不是合法 JSON：参数解析阶段抛出，进不了方法体内的 try/catch，
+     * 在此按规格第 4 节返回 422 INVALID_INPUT，不用容器默认错误页。
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Result<Void>> unreadableBody() {
+        return failure(new BizException(ErrorCode.APPLICATION_INVALID_INPUT, "请求体缺失或格式不合法"));
     }
 
     private <T> ResponseEntity<Result<T>> failure(BizException e) {

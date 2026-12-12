@@ -2,12 +2,14 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
+import com.computenexus.domain.ApplicationSnapshot;
 import com.computenexus.domain.ComputeApplication;
 import com.computenexus.domain.ComputeApplicationStatus;
 import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.ComputeApplicationRepository;
 import com.computenexus.mapper.TeamRepository;
 import org.springframework.stereotype.Service;
@@ -42,6 +44,8 @@ public class ComputeApplicationQueryService {
 
     private final ComputeApplicationRepository computeApplicationRepository;
 
+    private final ApplicationSnapshotRepository applicationSnapshotRepository;
+
     private final TeamRepository teamRepository;
 
     private final PermissionService permissionService;
@@ -49,10 +53,12 @@ public class ComputeApplicationQueryService {
     private final ApplicationViewScope applicationViewScope;
 
     public ComputeApplicationQueryService(ComputeApplicationRepository computeApplicationRepository,
+                                          ApplicationSnapshotRepository applicationSnapshotRepository,
                                           TeamRepository teamRepository,
                                           PermissionService permissionService,
                                           ApplicationViewScope applicationViewScope) {
         this.computeApplicationRepository = computeApplicationRepository;
+        this.applicationSnapshotRepository = applicationSnapshotRepository;
         this.teamRepository = teamRepository;
         this.permissionService = permissionService;
         this.applicationViewScope = applicationViewScope;
@@ -107,7 +113,7 @@ public class ComputeApplicationQueryService {
     }
 
     /**
-     * 读取调用者有权查看的一笔申请。
+     * 读取调用者有权查看的一笔申请，附带适用快照（修订序号最大的一版）。
      *
      * <p>申请不存在与超出查看范围返回同一结果，调用方无法据响应区分两种情况。
      * 查看范围口径见 {@link ApplicationViewScope}。
@@ -123,7 +129,9 @@ public class ComputeApplicationQueryService {
         if (!applicationViewScope.canView(application, accountId)) {
             throw applicationNotFound();
         }
-        return toDetail(application);
+        ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
+                .orElse(null);
+        return toDetail(application, snapshot);
     }
 
     private ApplicationListItem toListItem(ComputeApplication application) {
@@ -133,12 +141,8 @@ public class ComputeApplicationQueryService {
                 application.getRequestedAmount(), application.getCurrency(), application.getRecordedAt());
     }
 
-    private ApplicationDetail toDetail(ComputeApplication application) {
-        return new ApplicationDetail(application.getId(), application.getTeamId(), application.getProjectId(),
-                application.getProjectName(), application.getApplicantAccountId(),
-                application.getApplicantUsername(), application.getHandlerAccountId(), application.getOfferId(),
-                application.getRequestedAmount(), application.getApprovedAmount(), application.getCurrency(),
-                application.getRentalDurationHours(), application.getStatus(), application.getRecordedAt());
+    private ApplicationDetail toDetail(ComputeApplication application, ApplicationSnapshot snapshot) {
+        return ApplicationDetail.from(application, snapshot);
     }
 
     /**
