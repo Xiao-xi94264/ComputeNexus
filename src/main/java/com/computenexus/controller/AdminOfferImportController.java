@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * CSV 导入管理接口。
  *
@@ -21,7 +23,9 @@ import org.springframework.web.bind.annotation.RestController;
  * 401 / {@code AUTH_REQUIRED}，已登录但没有管理员权限返回 403 / {@code FORBIDDEN}；
  * 门禁先于 CSV 解析，因此身份失败不会泄露格式问题，也不会写入任何记录。
  *
- * <p>请求体是 {@code text/csv} 的 CSV 原文；成功返回 200 与逐行回执。整批性失败由服务层抛出
+ * <p>请求体是 {@code text/csv} 的 CSV 原文，按已确认口径固定以 UTF-8 解码：以字节接收后
+ * 统一转码，客户端省略 charset 参数或声明其他字符集时不会按 ISO-8859-1 等本地默认值
+ * 误读中文字段。成功返回 200 与逐行回执。整批性失败由服务层抛出
  * {@link BizException} 转成 400：{@code INVALID_CSV}（格式错误）与 {@code BATCH_TOO_LARGE}
  * （超过单批 100 条），两者都不返回逐行回执。
  */
@@ -44,10 +48,12 @@ public class AdminOfferImportController {
      */
     @PostMapping(consumes = "text/csv", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Result<CsvImportResponse>> importCsv(
-            @RequestBody(required = false) String csv,
+            @RequestBody(required = false) byte[] body,
             HttpServletRequest httpRequest) {
         try {
             adminAccessGuard.requireAdmin(httpRequest);
+            // 固定按 UTF-8 解码：格式口径不随客户端声明的字符集漂移。
+            String csv = body == null ? null : new String(body, StandardCharsets.UTF_8);
             return ResponseEntity.ok(Result.success(csvOfferImportService.importCsv(csv)));
         } catch (BizException e) {
             HttpStatus status = HttpStatus.valueOf(e.getErrorCode().getHttpStatus());

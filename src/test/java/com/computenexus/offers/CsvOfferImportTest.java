@@ -320,11 +320,43 @@ class CsvOfferImportTest {
         // 数据行列数与表头不一致。
         assertError(postCsv(IMPORT_PATH, CSV_HEADERS + "\n1,2,8,配置\n", adminSession),
                 400, "INVALID_CSV");
+        // 闭合引号后出现其他字符。
+        assertError(postCsv(IMPORT_PATH, CSV_HEADERS + "\n" + row(8, "配置", OFFER_SOURCE,
+                QUOTE_SOURCE, VERIFIED_AT.toString(), UNIT_PRICE).replaceFirst("配置", "配置\"残留"),
+                adminSession), 400, "INVALID_CSV");
         // 请求体为空。
         assertError(postCsv(IMPORT_PATH, "", adminSession), 400, "INVALID_CSV");
 
         assertThat(totalOfferCount()).isZero();
         assertThat(totalQuoteCount()).isZero();
+    }
+
+    @Test
+    void csvWithoutCharsetParameterIsDecodedAsUtf8() throws Exception {
+        String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
+        platformId = createPlatform(adminSession, null);
+        gpuModelId = createGpuModel(adminSession);
+
+        // 客户端省略 charset 参数：服务端固定按 UTF-8 解码，中文配置列不能按本地默认字符集误读。
+        String csv = csv(row(8, "无字符集声明配置 甲", "https://www.qingcloud.com/products/gpu-cloud/no-charset/",
+                QUOTE_SOURCE, VERIFIED_AT.toString(), UNIT_PRICE));
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url(IMPORT_PATH)))
+                .header("Content-Type", "text/csv")
+                .header("Cookie", "JSESSIONID=" + adminSession)
+                .POST(HttpRequest.BodyPublishers.ofString(csv, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        JsonNode items = objectMapper.readTree(response.body()).path("data").path("items");
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).path("status").asText()).isEqualTo("REGISTERED");
+        long offerId = items.get(0).path("offerId").asLong();
+
+        // 库内回查：中文配置按 UTF-8 保存为原值，而非乱码。
+        String stored = jdbcTemplate.queryForObject(
+                "SELECT configuration FROM offer WHERE id = ?", String.class, offerId);
+        assertThat(stored).isEqualTo("无字符集声明配置 甲");
     }
 
     private String csv(String... rows) {

@@ -134,10 +134,6 @@ public class OfferConfigurationService {
      *                      来源链接或入口地址不合规返回 {@link ErrorCode#INVALID_SOURCE}
      */
     public OfferConfiguration validate(OfferConfigurationRequest request) {
-        return validated(request);
-    }
-
-    private OfferConfiguration validated(OfferConfigurationRequest request) {
         if (request == null) {
             throw invalidInput("请求体不能为空");
         }

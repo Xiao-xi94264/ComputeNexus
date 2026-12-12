@@ -76,6 +76,10 @@ public final class CsvRowParser {
                         i++;
                     } else {
                         inQuotes = false;
+                        // 闭合引号后必须紧跟分隔符或行尾："abc"def 这类后缀字符判为格式错误。
+                        if (i + 1 < line.length() && line.charAt(i + 1) != FIELD_SEPARATOR) {
+                            throw invalidCsv("CSV 第 " + lineNumber + " 行格式错误：闭合引号后必须是分隔符或行尾");
+                        }
                     }
                 } else {
                     field.append(c);
