@@ -4,11 +4,12 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * 方案对比请求体：至多 20 条方案编号、可选的必须满足的条件、租用时长与计费用量。
+ * 方案对比请求体：至多 20 条方案编号、可选的必须满足的条件、租用时长、计费用量、预算金额与币种。
  *
  * <p>编号列表必填，超出 20 条按规格第 5 节返回 {@code INVALID_INPUT}；
  * 服务层先检查数量、再按编号去重。时长与用量口径与 {@link CostEstimateRequest} 一致。
- * 价格排名与预算筛选所需字段（预算金额、币种）由后续票补充，本票不接收。
+ * 预算金额与币种可选，但必须成对出现且金额大于 0，只用于同币种方案的预算筛选，
+ * 不做汇率换算，也不读取团队预算。价格排名由后续票在同一响应上扩展，本类不接收。
  */
 public class OfferComparisonRequest {
 
@@ -23,6 +24,12 @@ public class OfferComparisonRequest {
 
     /** 计费用量：按卡为租用卡数，按整机为租用整机数；可选；提供时必须大于 0。 */
     private BigDecimal quantity;
+
+    /** 用户本次输入的预算金额；与币种成对出现，提供时必须大于 0（规格第 4 节）。 */
+    private BigDecimal budgetAmount;
+
+    /** 预算金额的币种；与金额成对出现，只用于同币种方案的预算筛选，不做汇率换算。 */
+    private String budgetCurrency;
 
     /** 用户明确提出的配套最低要求，原样回显；本票不解析方案配置做匹配。 */
     public static class RequiredConditions {
@@ -91,5 +98,21 @@ public class OfferComparisonRequest {
 
     public void setQuantity(BigDecimal quantity) {
         this.quantity = quantity;
+    }
+
+    public BigDecimal getBudgetAmount() {
+        return budgetAmount;
+    }
+
+    public void setBudgetAmount(BigDecimal budgetAmount) {
+        this.budgetAmount = budgetAmount;
+    }
+
+    public String getBudgetCurrency() {
+        return budgetCurrency;
+    }
+
+    public void setBudgetCurrency(String budgetCurrency) {
+        this.budgetCurrency = budgetCurrency;
     }
 }
