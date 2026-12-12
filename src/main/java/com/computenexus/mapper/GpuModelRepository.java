@@ -7,17 +7,19 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
- * GPU 型号写入仓储。
+ * GPU 型号读写仓储。
  *
  * <p>写入使用显式 SQL 而非派生仓储：V6 在 {@code source_url} 上建了唯一约束，显式 SQL 经
  * {@link NamedParameterJdbcTemplate} 执行时，唯一冲突会被翻译为
  * {@code DuplicateKeyException}，服务层据此返回 {@code DUPLICATE_RECORD}；
  * Spring Data JDBC 的派生 {@code save} 只会把它包成 {@code DbActionExecutionException}。
  *
- * <p>本票只需写入；按编号读取留给后续需要引用 GPU 型号的入口（5、6 票）。
+ * <p>按编号读取供需要引用 GPU 型号的入口使用（算力租赁方案配置、专业评测）。
  */
 @Component
 public class GpuModelRepository {
@@ -30,6 +32,12 @@ public class GpuModelRepository {
     private static final String UPDATE_GPU_MODEL = """
             UPDATE gpu_model
             SET name = :name, parameters = :parameters, source_url = :sourceUrl
+            WHERE id = :id
+            """;
+
+    private static final String SELECT_GPU_MODEL = """
+            SELECT id, name, parameters, source_url
+            FROM gpu_model
             WHERE id = :id
             """;
 
@@ -60,6 +68,22 @@ public class GpuModelRepository {
         MapSqlParameterSource params = paramsOf(model);
         params.addValue("id", id);
         return jdbcTemplate.update(UPDATE_GPU_MODEL, params);
+    }
+
+    /**
+     * 按编号读取 GPU 型号；编号不存在时返回空。
+     */
+    public Optional<GpuModel> findById(long id) {
+        List<GpuModel> models = jdbcTemplate.query(SELECT_GPU_MODEL,
+                new MapSqlParameterSource("id", id), (rs, rowNum) -> {
+                    GpuModel model = new GpuModel();
+                    model.setId(rs.getLong("id"));
+                    model.setName(rs.getString("name"));
+                    model.setParameters(rs.getString("parameters"));
+                    model.setSourceUrl(rs.getString("source_url"));
+                    return model;
+                });
+        return models.stream().findFirst();
     }
 
     private MapSqlParameterSource paramsOf(GpuModel model) {

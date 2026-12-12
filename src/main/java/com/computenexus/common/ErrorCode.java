@@ -23,6 +23,8 @@ public enum ErrorCode {
     OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404),
     /** 算力租赁方案：登记的第三方平台来源链接与既有记录重复（规格第 4 节）。 */
     PLATFORM_EXISTS("PLATFORM_EXISTS", 409),
+    /** 第三方平台：指定编号的平台不存在（规格第 4 节）。 */
+    PLATFORM_NOT_FOUND("PLATFORM_NOT_FOUND", 404),
     /**
      * 算力租赁方案：来源链接不合规，或缺失（规格第 4 节）。
      *
