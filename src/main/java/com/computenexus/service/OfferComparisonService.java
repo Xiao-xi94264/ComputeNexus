@@ -3,6 +3,7 @@ package com.computenexus.service;
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Offer;
+import com.computenexus.domain.QuoteStatus;
 import com.computenexus.dto.CostEstimateRequest;
 import com.computenexus.dto.CostEstimateResponse;
 import com.computenexus.dto.OfferComparisonItem;
@@ -99,34 +100,44 @@ public class OfferComparisonService {
     }
 
     /**
-     * 默认价格排名：按 GPU 型号、卡数、币种划分可比范围，只收报价有效且预计
-     * 总费用完整的方案。组内按预计总费用升序、同价按方案编号升序稳定排序
-     * （规格第 5 节）；组间按对比列表首次出现顺序。预计总费用为空即缺费、
-     * 待核验或历史报价（ADR 0008、0010），不参与排名，仅在对比列表中展示。
+     * 默认价格排名：按 GPU 型号、卡数、币种划分可比范围，组内按预计总费用升序、
+     * 同价按方案编号升序稳定排序（规格第 5 节）；组间按对比列表首次出现顺序。
+     * 只有可完整计算的有效报价参与排名（规格第 2 节）：预计总费用为空或报价
+     * 状态不是有效的方案——缺费、待核验报价、历史报价（ADR 0008、0010）——
+     * 不参与排名，仅在对比列表中展示。
      */
     private List<PriceRankingGroup> priceRankings(List<OfferComparisonItem> items) {
-        Map<String, List<OfferComparisonItem>> groups = new LinkedHashMap<>();
+        Map<GroupKey, List<OfferComparisonItem>> groups = new LinkedHashMap<>();
         for (OfferComparisonItem item : items) {
             CostEstimateResponse cost = item.cost();
             if (cost == null || cost.estimatedTotalCost() == null || cost.currency() == null) {
                 continue;
             }
-            String groupKey = item.gpuModelName() + "|" + item.gpuCount() + "|" + cost.currency();
-            groups.computeIfAbsent(groupKey, key -> new ArrayList<>()).add(item);
+            // 显式校验报价状态：不依赖「非有效报价必无预计总费用」的隐式耦合。
+            if (cost.quoteStatus() != QuoteStatus.VALID) {
+                continue;
+            }
+            groups.computeIfAbsent(
+                    new GroupKey(item.gpuModelName(), item.gpuCount(), cost.currency()),
+                    key -> new ArrayList<>()).add(item);
         }
 
         List<PriceRankingGroup> rankings = new ArrayList<>();
         for (List<OfferComparisonItem> members : groups.values()) {
             OfferComparisonItem head = members.get(0);
             List<PriceRankingEntry> entries = members.stream()
-                    .sorted(Comparator.comparing((OfferComparisonItem item) -> item.cost().estimatedTotalCost())
-                            .thenComparing(OfferComparisonItem::offerId))
                     .map(item -> new PriceRankingEntry(item.offerId(), item.cost().estimatedTotalCost()))
+                    .sorted(Comparator.comparing(PriceRankingEntry::estimatedTotalCost)
+                            .thenComparing(PriceRankingEntry::offerId))
                     .toList();
             rankings.add(new PriceRankingGroup(head.gpuModelName(), head.gpuCount(),
                     head.cost().currency(), entries));
         }
         return rankings;
+    }
+
+    /** 可比范围组键：同 GPU 型号、同卡数、同币种（ADR 0006）。 */
+    private record GroupKey(String gpuModelName, int gpuCount, String currency) {
     }
 
     private OfferComparisonItem toComparisonItem(long offerId, OfferComparisonRequest.RequiredConditions conditions,
