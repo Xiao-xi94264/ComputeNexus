@@ -1,13 +1,16 @@
 package com.computenexus.offers;
 
+import com.computenexus.common.ClockProvider;
 import com.computenexus.service.FoundationSeedService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -25,9 +28,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
 
 /**
- * 07 票验收：管理员按真实核验时间登记参考报价，重复登记与冲突覆写按规格判定。
+ * 参考报价登记与公开查询验收，覆盖重复登记、冲突、到期和历史分页。
  *
  * <p>接缝是报价登记 HTTP 接口：库内结果一律用独立 SQL 回查，不从接口响应推断，
  * 以分别验证「写入的值」与「返回的值」。第三方平台、GPU 型号与方案经 03、04、06 票的
@@ -83,6 +87,9 @@ class VerifiedQuoteRegistrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockBean
+    private ClockProvider clockProvider;
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
@@ -147,6 +154,93 @@ class VerifiedQuoteRegistrationTest {
         assertThat(((Timestamp) row.get("EXPIRES_AT")).toInstant())
                 .isEqualTo(VERIFIED_AT.plus(24, ChronoUnit.HOURS));
         assertThat(quoteCount(offerId)).isEqualTo(1);
+    }
+
+    @Test
+    void registeredQuoteExpiresAtItsStoredBoundaryAcrossPublicViews() throws Exception {
+        String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
+        long offerId = createOffer(adminSession, createPlatform(adminSession, null), createGpuModel(adminSession));
+        registerQuote(adminSession, offerId, VERIFIED_AT, fullBillingDetail());
+        Instant expiresAt = Instant.parse("2026-12-13T04:00:00Z");
+        String offerPath = "/api/v1/offers/" + offerId;
+
+        when(clockProvider.now()).thenReturn(expiresAt.minusNanos(1));
+        JsonNode validQuote = assertPublicQuoteStatus(offerPath, offerId, "VALID");
+        assertThat(validQuote.path("sourceUrl").asText()).isEqualTo(QUOTE_SOURCE);
+        assertThat(validQuote.path("currency").asText()).isEqualTo(CURRENCY);
+        assertThat(validQuote.path("billingMode").asText()).isEqualTo(BILLING_MODE);
+        assertThat(validQuote.path("unitPrice").decimalValue()).isEqualByComparingTo("9.90");
+        assertThat(validQuote.path("fixedFee").decimalValue()).isEqualByComparingTo("120.00");
+        assertThat(validQuote.path("billingQuantity").decimalValue()).isEqualByComparingTo("8");
+        assertThat(validQuote.path("mandatoryFee").decimalValue()).isEqualByComparingTo("30.00");
+        assertThat(validQuote.path("verifiedAt").asText()).isEqualTo(VERIFIED_AT.toString());
+        assertThat(validQuote.path("expiresAt").asText()).isEqualTo(expiresAt.toString());
+
+        when(clockProvider.now()).thenReturn(expiresAt);
+        JsonNode historicalQuote = assertPublicQuoteStatus(offerPath, offerId, "HISTORICAL");
+        assertThat(historicalQuote).isEqualTo(validQuote.<ObjectNode>deepCopy().put("status", "HISTORICAL"));
+
+        when(clockProvider.now()).thenReturn(expiresAt.plusSeconds(1));
+        assertThat(assertPublicQuoteStatus(offerPath, offerId, "HISTORICAL")).isEqualTo(historicalQuote);
+    }
+
+    @Test
+    void quoteHistoryPagesByVerificationTimeAndUsesEachRegisteredExpiry() throws Exception {
+        String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
+        long offerId = createOffer(adminSession, createPlatform(adminSession, 48), createGpuModel(adminSession));
+        registerQuote(adminSession, offerId, VERIFIED_AT, fullBillingDetail());
+        Instant latestVerifiedAt = Instant.parse("2026-12-13T05:00:00Z");
+        registerQuote(adminSession, offerId, latestVerifiedAt, fullBillingDetail());
+        when(clockProvider.now()).thenReturn(Instant.parse("2026-12-14T06:00:00Z"));
+
+        String quotesPath = "/api/v1/offers/" + offerId + "/quotes";
+        JsonNode firstPage = getData(quotesPath + "?pageSize=1");
+        assertThat(firstPage.path("page").asInt()).isEqualTo(1);
+        assertThat(firstPage.path("pageSize").asInt()).isEqualTo(1);
+        assertThat(firstPage.path("totalItems").asLong()).isEqualTo(2);
+        assertThat(firstPage.path("totalPages").asInt()).isEqualTo(2);
+        assertThat(firstPage.path("items")).hasSize(1);
+        JsonNode newer = firstPage.path("items").get(0);
+        assertThat(newer.path("status").asText()).isEqualTo("VALID");
+        assertThat(newer.path("verifiedAt").asText()).isEqualTo(latestVerifiedAt.toString());
+        assertThat(newer.path("expiresAt").asText()).isEqualTo("2026-12-15T05:00:00Z");
+
+        JsonNode secondPage = getData(quotesPath + "?page=2&pageSize=1");
+        assertThat(secondPage.path("page").asInt()).isEqualTo(2);
+        assertThat(secondPage.path("items")).hasSize(1);
+        JsonNode older = secondPage.path("items").get(0);
+        assertThat(older.path("status").asText()).isEqualTo("HISTORICAL");
+        assertThat(older.path("verifiedAt").asText()).isEqualTo(VERIFIED_AT.toString());
+        assertThat(older.path("expiresAt").asText()).isEqualTo("2026-12-14T04:00:00Z");
+    }
+
+    @Test
+    void offerWithoutRegisteredQuotesRemainsPendingWithEmptyHistory() throws Exception {
+        String adminSession = login(FoundationSeedService.DEMO_ADMIN_USERNAME);
+        long offerId = createOffer(adminSession, createPlatform(adminSession, null), createGpuModel(adminSession));
+        when(clockProvider.now()).thenReturn(VERIFIED_AT);
+        String offerPath = "/api/v1/offers/" + offerId;
+
+        JsonNode page = getData(offerPath + "/quotes");
+        assertThat(page.path("items").isArray()).isTrue();
+        assertThat(page.path("items")).isEmpty();
+        assertThat(page.path("page").asInt()).isEqualTo(1);
+        assertThat(page.path("pageSize").asInt()).isEqualTo(20);
+        assertThat(page.path("totalItems").asLong()).isZero();
+        assertThat(page.path("totalPages").asInt()).isZero();
+
+        JsonNode latestQuote = getData(offerPath).path("latestQuote");
+        assertThat(latestQuote.path("status").asText()).isEqualTo("PENDING_VERIFICATION");
+        assertThat(latestQuote.has("unitPrice")).isFalse();
+        JsonNode listItem = getData("/api/v1/offers").path("items").get(0);
+        assertThat(listItem.path("offerId").asLong()).isEqualTo(offerId);
+        assertThat(listItem.path("quoteStatus").asText()).isEqualTo("PENDING_VERIFICATION");
+        assertThat(listItem.has("quoteVerifiedAt")).isFalse();
+
+        assertError(get(offerPath + "/quotes?page=0"), 400, "INVALID_INPUT");
+        assertError(get(offerPath + "/quotes?pageSize=101"), 400, "INVALID_INPUT");
+        assertError(get("/api/v1/offers/invalid/quotes"), 400, "INVALID_INPUT");
+        assertError(get("/api/v1/offers/" + Long.MAX_VALUE + "/quotes"), 404, "OFFER_NOT_FOUND");
     }
 
     @Test
@@ -492,6 +586,30 @@ class VerifiedQuoteRegistrationTest {
         Long count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM reference_quote WHERE offer_id = ?", Long.class, offerId);
         return count == null ? 0L : count;
+    }
+
+    private JsonNode assertPublicQuoteStatus(String offerPath, long offerId, String status) throws Exception {
+        JsonNode quotes = getData(offerPath + "/quotes").path("items");
+        assertThat(quotes).hasSize(1);
+        JsonNode quote = quotes.get(0);
+        assertThat(quote.path("status").asText()).isEqualTo(status);
+        assertThat(getData(offerPath).path("latestQuote")).isEqualTo(quote);
+        JsonNode listItem = getData("/api/v1/offers").path("items").get(0);
+        assertThat(listItem.path("offerId").asLong()).isEqualTo(offerId);
+        assertThat(listItem.path("quoteStatus").asText()).isEqualTo(status);
+        assertThat(listItem.path("quoteVerifiedAt")).isEqualTo(quote.path("verifiedAt"));
+        return quote;
+    }
+
+    private JsonNode getData(String path) throws Exception {
+        HttpResponse<String> response = get(path);
+        assertThat(response.statusCode()).as("GET %s", path).isEqualTo(200);
+        return objectMapper.readTree(response.body()).path("data");
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return httpClient.send(HttpRequest.newBuilder(URI.create(url(path))).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private void assertError(HttpResponse<String> response, int status, String code) throws Exception {

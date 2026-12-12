@@ -16,7 +16,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * 参考报价的写入与回读仓储。
+ * 参考报价的读写仓储。
  *
  * <p>写入使用显式 SQL 而非派生仓储：V6 在 {@code (offer_id, verified_at)} 上建了唯一约束，
  * 显式 SQL 经 {@link NamedParameterJdbcTemplate} 执行时，唯一冲突会被翻译为
@@ -81,6 +81,21 @@ public class ReferenceQuoteRepository {
                 SELECT_COLUMNS + " WHERE offer_id = :offerId ORDER BY verified_at DESC, id DESC LIMIT 1",
                 new MapSqlParameterSource("offerId", offerId), this::mapQuote);
         return quotes.stream().findFirst();
+    }
+
+    public long countByOfferId(long offerId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM reference_quote WHERE offer_id = :offerId",
+                new MapSqlParameterSource("offerId", offerId), Long.class);
+    }
+
+    public List<ReferenceQuote> findByOfferId(long offerId, int limit, long offset) {
+        MapSqlParameterSource params = new MapSqlParameterSource("offerId", offerId)
+                .addValue("limit", limit)
+                .addValue("offset", offset);
+        return jdbcTemplate.query(
+                SELECT_COLUMNS + " WHERE offer_id = :offerId ORDER BY verified_at DESC, id DESC"
+                        + " LIMIT :limit OFFSET :offset",
+                params, this::mapQuote);
     }
 
     /**
