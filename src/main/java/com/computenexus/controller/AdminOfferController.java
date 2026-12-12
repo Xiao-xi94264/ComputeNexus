@@ -4,8 +4,12 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.Result;
 import com.computenexus.dto.OfferConfigurationRequest;
 import com.computenexus.dto.OfferConfigurationResponse;
+import com.computenexus.dto.ReferenceQuoteRequest;
+import com.computenexus.dto.ReferenceQuoteResponse;
 import com.computenexus.service.AdminAccessGuard;
 import com.computenexus.service.OfferConfigurationService;
+import com.computenexus.service.QuoteRegistrationResult;
+import com.computenexus.service.ReferenceQuoteRegistrationService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,8 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>新建返回 201，更新返回 200；业务错误由服务层抛出 {@link BizException}，在本类统一转成规格
  * 第 4 节约定的错误码（400 {@code INVALID_INPUT}、404 {@code PLATFORM_NOT_FOUND} /
- * {@code GPU_MODEL_NOT_FOUND} / {@code OFFER_NOT_FOUND}、409 {@code DUPLICATE_RECORD}、
- * 422 {@code INVALID_SOURCE}）。
+ * {@code GPU_MODEL_NOT_FOUND} / {@code OFFER_NOT_FOUND}、409 {@code DUPLICATE_RECORD} /
+ * {@code QUOTE_CONFLICT}、422 {@code INVALID_SOURCE} / {@code INVALID_QUOTE}）。
+ *
+ * <p>报价登记同样返回 201，但原样重复登记是幂等命中：规格第 4 节要求此时返回 200 与已有报价，
+ * 因此该入口按服务层给出的 {@code created} 决定状态码。
  */
 @RestController
 @RequestMapping("/api/v1/admin/offers")
@@ -36,10 +43,14 @@ public class AdminOfferController {
 
     private final OfferConfigurationService offerConfigurationService;
 
+    private final ReferenceQuoteRegistrationService referenceQuoteRegistrationService;
+
     public AdminOfferController(AdminAccessGuard adminAccessGuard,
-                                OfferConfigurationService offerConfigurationService) {
+                                OfferConfigurationService offerConfigurationService,
+                                ReferenceQuoteRegistrationService referenceQuoteRegistrationService) {
         this.adminAccessGuard = adminAccessGuard;
         this.offerConfigurationService = offerConfigurationService;
+        this.referenceQuoteRegistrationService = referenceQuoteRegistrationService;
     }
 
     /**
@@ -70,6 +81,26 @@ public class AdminOfferController {
         try {
             adminAccessGuard.requireAdmin(httpRequest);
             return ResponseEntity.ok(Result.success(offerConfigurationService.update(offerId, request)));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 登记指定方案通过核验的参考报价：保存来源链接、真实核验时间、币种与计费明细。
+     *
+     * <p>首次登记返回 201；相同方案、核验时间及内容的原样重复登记返回 200 与已有报价。
+     */
+    @PostMapping("/{offerId}/quotes")
+    public ResponseEntity<Result<ReferenceQuoteResponse>> registerQuote(
+            @PathVariable("offerId") String offerId,
+            @RequestBody(required = false) ReferenceQuoteRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            adminAccessGuard.requireAdmin(httpRequest);
+            QuoteRegistrationResult result = referenceQuoteRegistrationService.register(offerId, request);
+            HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+            return ResponseEntity.status(status).body(Result.success(ReferenceQuoteResponse.of(result.quote())));
         } catch (BizException e) {
             return failure(e);
         }

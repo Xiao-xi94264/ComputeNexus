@@ -2,6 +2,7 @@ package com.computenexus.domain;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Objects;
 
 /**
  * 参考报价：一次成功核验得到的第三方平台租赁价格及其时效。
@@ -125,5 +126,31 @@ public class ReferenceQuote {
 
     public void setExpiresAt(Instant expiresAt) {
         this.expiresAt = expiresAt;
+    }
+
+    /**
+     * 判断两条报价是否为「同一内容」：来源链接、币种、计费方式与计费明细逐项相同。
+     *
+     * <p>金额按数值比较（{@code 9.9} 与 {@code 9.90} 视为同一单价），未知项只与未知项相等，
+     * 不与 0 等价；核验时间不参与比较，由调用方单独判定先后或相同。
+     *
+     * @param other 另一条报价，允许为空；为空时视为内容不同
+     */
+    public boolean hasSameContentAs(ReferenceQuote other) {
+        return other != null
+                && Objects.equals(sourceUrl, other.sourceUrl)
+                && Objects.equals(currency, other.currency)
+                && Objects.equals(billingMode, other.billingMode)
+                && sameAmount(unitPrice, other.unitPrice)
+                && sameAmount(fixedFee, other.fixedFee)
+                && sameAmount(billingQuantity, other.billingQuantity)
+                && sameAmount(mandatoryFee, other.mandatoryFee);
+    }
+
+    private static boolean sameAmount(BigDecimal left, BigDecimal right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        return left.compareTo(right) == 0;
     }
 }

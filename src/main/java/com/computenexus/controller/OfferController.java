@@ -4,6 +4,7 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.Result;
 import com.computenexus.dto.OfferDetail;
 import com.computenexus.dto.OfferListItem;
+import com.computenexus.dto.OfferQuoteView;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.service.OfferQueryService;
 import org.springframework.http.HttpStatus;
@@ -17,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 算力租赁方案公开查询接口。
  *
- * <p>两个入口都不要求登录：未登录用户、个人用户、普通成员和团队负责人得到相同的公开数据。
+ * <p>公开查询不要求登录：未登录用户、个人用户、普通成员和团队负责人得到相同的公开数据。
  * 查询参数按字符串接收，由服务层统一校验，非法输入返回 400 / INVALID_INPUT，
  * 方案不存在返回 404 / OFFER_NOT_FOUND。
  */
@@ -49,6 +50,18 @@ public class OfferController {
     public ResponseEntity<Result<OfferDetail>> detail(@PathVariable("offerId") String offerId) {
         try {
             return ResponseEntity.ok(Result.success(offerQueryService.getOfferDetail(offerId)));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    @GetMapping("/{offerId}/quotes")
+    public ResponseEntity<Result<PageResponse<OfferQuoteView>>> quotes(
+            @PathVariable("offerId") String offerId,
+            @RequestParam(required = false) String page,
+            @RequestParam(required = false) String pageSize) {
+        try {
+            return ResponseEntity.ok(Result.success(offerQueryService.listOfferQuotes(offerId, page, pageSize)));
         } catch (BizException e) {
             return failure(e);
         }

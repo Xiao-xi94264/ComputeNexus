@@ -89,6 +89,11 @@ public class OfferRepository {
         return offers.stream().findFirst();
     }
 
+    public boolean existsById(long offerId) {
+        return jdbcTemplate.queryForObject("SELECT EXISTS (SELECT 1 FROM offer WHERE id = :offerId)",
+                new MapSqlParameterSource("offerId", offerId), Boolean.class);
+    }
+
     private String filterClause(String gpuModel, Integer gpuCount, MapSqlParameterSource params) {
         StringBuilder clause = new StringBuilder(" WHERE 1 = 1");
         if (gpuModel != null) {

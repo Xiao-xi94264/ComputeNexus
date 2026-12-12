@@ -13,12 +13,16 @@ import com.computenexus.dto.OfferQuoteView;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.mapper.OfferRepository;
+import com.computenexus.mapper.ReferenceQuoteRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
- * 公开方案查询。两个入口都不需要登录，也不判断调用者身份。
+ * 公开方案查询，无需登录。
  *
  * <p>入参校验集中在服务层：分页与筛选参数一律按字符串接收再自行解析，
  * 使非法输入返回 {@link ErrorCode#INVALID_INPUT} 的统一返回体，而不是容器默认的错误页。
@@ -35,10 +39,14 @@ public class OfferQueryService {
 
     private final OfferRepository offerRepository;
 
+    private final ReferenceQuoteRepository referenceQuoteRepository;
+
     private final ClockProvider clockProvider;
 
-    public OfferQueryService(OfferRepository offerRepository, ClockProvider clockProvider) {
+    public OfferQueryService(OfferRepository offerRepository, ReferenceQuoteRepository referenceQuoteRepository,
+                             ClockProvider clockProvider) {
         this.offerRepository = offerRepository;
+        this.referenceQuoteRepository = referenceQuoteRepository;
         this.clockProvider = clockProvider;
     }
 
@@ -57,10 +65,11 @@ public class OfferQueryService {
         Integer countFilter = parseGpuCount(gpuCount);
 
         long totalItems = offerRepository.countPublicOffers(modelFilter, countFilter);
+        Instant now = clockProvider.now();
         List<OfferListItem> items = offerRepository
                 .findPublicOffers(modelFilter, countFilter, pageQuery.pageSize(), pageQuery.offset())
                 .stream()
-                .map(this::toListItem)
+                .map(offer -> toListItem(offer, now))
                 .toList();
         return new PageResponse<>(items, pageQuery.page(), pageQuery.pageSize(), totalItems,
                 pageQuery.totalPages(totalItems));
@@ -75,26 +84,48 @@ public class OfferQueryService {
      */
     public OfferDetail getOfferDetail(String offerId) {
         long id = parseOfferId(offerId);
-        Offer offer = offerRepository.findOffer(id)
-                .orElseThrow(() -> new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE));
+        Offer offer = offerRepository.findOffer(id).orElseThrow(this::offerNotFound);
         return new OfferDetail(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getSourceUrl(), offer.getEntryStatus(),
-                publicRentalEntryUrl(offer), toQuoteView(offer.getLatestQuote()));
+                publicRentalEntryUrl(offer), toQuoteView(offer.getLatestQuote(), clockProvider.now()));
     }
 
-    private OfferListItem toListItem(Offer offer) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<OfferQuoteView> listOfferQuotes(String offerId, String page, String pageSize) {
+        long id = parseOfferId(offerId);
+        PageQuery pageQuery = PageQuery.of(page, pageSize);
+        if (!offerRepository.existsById(id)) {
+            throw offerNotFound();
+        }
+
+        long totalItems = referenceQuoteRepository.countByOfferId(id);
+        Instant now = clockProvider.now();
+        List<OfferQuoteView> items = referenceQuoteRepository
+                .findByOfferId(id, pageQuery.pageSize(), pageQuery.offset())
+                .stream()
+                .map(quote -> toQuoteView(quote, now))
+                .toList();
+        return new PageResponse<>(items, pageQuery.page(), pageQuery.pageSize(), totalItems,
+                pageQuery.totalPages(totalItems));
+    }
+
+    private BizException offerNotFound() {
+        return new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE);
+    }
+
+    private OfferListItem toListItem(Offer offer, Instant now) {
         ReferenceQuote quote = offer.getLatestQuote();
         return new OfferListItem(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getSourceUrl(), offer.getEntryStatus(),
-                quoteStatus(quote), quote == null ? null : quote.getVerifiedAt());
+                quoteStatus(quote, now), quote == null ? null : quote.getVerifiedAt());
     }
 
-    private OfferQuoteView toQuoteView(ReferenceQuote quote) {
+    private OfferQuoteView toQuoteView(ReferenceQuote quote, Instant now) {
         if (quote == null) {
             return new OfferQuoteView(QuoteStatus.PENDING_VERIFICATION, null, null, null, null, null,
                     null, null, null, null);
         }
-        return new OfferQuoteView(quoteStatus(quote), quote.getVerifiedAt(), quote.getExpiresAt(),
+        return new OfferQuoteView(quoteStatus(quote, now), quote.getVerifiedAt(), quote.getExpiresAt(),
                 quote.getSourceUrl(), quote.getCurrency(), quote.getBillingMode(), quote.getUnitPrice(),
                 quote.getFixedFee(), quote.getBillingQuantity(), quote.getMandatoryFee());
     }
@@ -102,11 +133,11 @@ public class OfferQueryService {
     /**
      * 报价展示状态：没有成功核验的报价为待核验；当前时间达到到期时间即进入历史报价。
      */
-    private QuoteStatus quoteStatus(ReferenceQuote quote) {
+    private QuoteStatus quoteStatus(ReferenceQuote quote, Instant now) {
         if (quote == null) {
             return QuoteStatus.PENDING_VERIFICATION;
         }
-        return clockProvider.now().isBefore(quote.getExpiresAt()) ? QuoteStatus.VALID : QuoteStatus.HISTORICAL;
+        return now.isBefore(quote.getExpiresAt()) ? QuoteStatus.VALID : QuoteStatus.HISTORICAL;
     }
 
     /**
