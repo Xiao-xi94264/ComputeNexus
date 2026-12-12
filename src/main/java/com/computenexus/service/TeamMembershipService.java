@@ -37,6 +37,8 @@ public class TeamMembershipService {
 
     private static final String INACTIVE_MEMBERSHIP_MESSAGE = "该账号在此团队已有失效的成员关系，不能直接添加";
 
+    private static final String CONCURRENT_ADDITION_MESSAGE = "该账号已是团队成员，请重试";
+
     private final AccountRepository accountRepository;
 
     private final TeamMembershipRepository teamMembershipRepository;
@@ -75,10 +77,11 @@ public class TeamMembershipService {
             TeamMembership saved = teamMembershipRepository.save(
                     new TeamMembership(teamId, account.getId(), TeamMembershipStatus.ACTIVE));
             return new MemberAdditionResult(saved, account.getUsername(), true);
-        } catch (DuplicateKeyException e) {
+        } catch (DuplicateKeyException ignored) {
             // 并发添加同一账号：组合唯一约束兜底，回到既有关系判定，不产生第二条记录。
+            // 若并发事务尚未提交、当前读不到该行，按冲突返回，避免把持久层异常直接漏成无错误码的 500。
             TeamMembership raced = teamMembershipRepository.findByTeamIdAndAccountId(teamId, account.getId())
-                    .orElseThrow(() -> e);
+                    .orElseThrow(() -> new BizException(ErrorCode.CONFLICT, CONCURRENT_ADDITION_MESSAGE));
             return existingMembershipOrReject(account, raced);
         }
     }

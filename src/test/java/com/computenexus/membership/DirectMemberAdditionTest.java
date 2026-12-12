@@ -11,6 +11,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -190,19 +192,20 @@ class DirectMemberAdditionTest {
         assertThat(allMembershipRows()).isEmpty();
     }
 
-    @Test
-    void inactiveRelationIsRejectedAndKeepsItsStatus() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = TeamMembershipStatus.class, names = {"LEFT", "REMOVED", "ACCOUNT_DISABLED"})
+    void inactiveRelationIsRejectedAndKeepsItsStatus(TeamMembershipStatus inactiveStatus) throws Exception {
         Long ownerId = accounts.register("owner-zheng");
         Long targetId = accounts.register("target-zheng");
         Team team = newTeam("团队A", ownerId);
-        insertMembership(team.getId(), targetId, TeamMembershipStatus.LEFT);
+        insertMembership(team.getId(), targetId, inactiveStatus);
 
         HttpResponse<String> response = addMember(team.getId(), accounts.login("owner-zheng"), "target-zheng");
 
         assertThat(response.statusCode()).isEqualTo(409);
         assertThat(objectMapper.readTree(response.body()).path("code").asText()).isEqualTo("409");
-        // 已失效关系只通过新邀请恢复；直接添加拒绝，且不改状态、不新增记录。
-        assertThat(membershipStatusOf(team.getId(), targetId)).isEqualTo(TeamMembershipStatus.LEFT);
+        // 三种失效状态都只能通过新邀请恢复；直接添加拒绝，且不改状态、不新增记录。
+        assertThat(membershipStatusOf(team.getId(), targetId)).isEqualTo(inactiveStatus);
         assertThat(allMembershipRows()).hasSize(1);
     }
 

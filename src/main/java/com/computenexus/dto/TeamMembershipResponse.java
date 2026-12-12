@@ -1,5 +1,6 @@
 package com.computenexus.dto;
 
+import com.computenexus.domain.TeamMembership;
 import com.computenexus.domain.TeamMembershipStatus;
 
 /**
@@ -25,6 +26,14 @@ public class TeamMembershipResponse {
         this.accountId = accountId;
         this.username = username;
         this.status = status;
+    }
+
+    /**
+     * 由成员关系与库内用户名生成返回体，避免调用方逐层取值。
+     */
+    public static TeamMembershipResponse from(TeamMembership membership, String username) {
+        return new TeamMembershipResponse(membership.getId(), membership.getTeamId(),
+                membership.getAccountId(), username, membership.getStatus());
     }
 
     public Long getId() {

@@ -61,12 +61,8 @@ public class TeamController {
             teamMembershipAccessService.requireMemberManagementOwner(teamId, httpRequest);
             String username = requestBody == null ? null : requestBody.getUsername();
             MemberAdditionResult addition = teamMembershipService.addMember(teamId, username);
-            TeamMembershipResponse response = new TeamMembershipResponse(
-                    addition.membership().getId(),
-                    addition.membership().getTeamId(),
-                    addition.membership().getAccountId(),
-                    addition.username(),
-                    addition.membership().getStatus());
+            TeamMembershipResponse response =
+                    TeamMembershipResponse.from(addition.membership(), addition.username());
             HttpStatus status = addition.created() ? HttpStatus.CREATED : HttpStatus.OK;
             return ResponseEntity.status(status).body(Result.success(response));
         } catch (BizException e) {
