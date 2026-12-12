@@ -32,6 +32,18 @@ public enum ErrorCode {
      */
     ADMIN_FORBIDDEN("FORBIDDEN", 403),
 
+    /**
+     * 算力租赁方案：提交的来源链接不符合结构校验要求（规格第 4 节）。
+     *
+     * <p>GPU 型号与第三方平台登记共用本码；判定口径统一由
+     * {@link SourceLinkValidator} 提供，不在各入口分别定义。
+     */
+    INVALID_SOURCE("INVALID_SOURCE", 422),
+    /** 算力租赁方案：与既有记录的唯一约束冲突（规格第 4 节；GPU 型号按来源链接判重）。 */
+    DUPLICATE_RECORD("DUPLICATE_RECORD", 409),
+    /** GPU 型号：指定编号的型号不存在（规格第 4 节）。 */
+    GPU_MODEL_NOT_FOUND("GPU_MODEL_NOT_FOUND", 404),
+
     /** AI 推荐：选型需求不存在或不属于当前账号（规格第 4 节，按不可见处理）。 */
     DEMAND_NOT_FOUND("DEMAND_NOT_FOUND", 404),
 
