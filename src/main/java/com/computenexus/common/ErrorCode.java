@@ -39,10 +39,17 @@ public enum ErrorCode {
      * {@link SourceLinkValidator} 提供，不在各入口分别定义。
      */
     INVALID_SOURCE("INVALID_SOURCE", 422),
-    /** 算力租赁方案：与既有记录的唯一约束冲突（规格第 4 节；GPU 型号按来源链接判重）。 */
+    /**
+     * 算力租赁方案：与既有记录的唯一约束冲突（规格第 4 节）。
+     *
+     * <p>判重口径按各入口所属规格第 3 节：GPU 型号按来源链接；
+     * 专业评测按「来源链接 + GPU 型号 + 测试任务 + 测试条件」的组合。
+     */
     DUPLICATE_RECORD("DUPLICATE_RECORD", 409),
     /** GPU 型号：指定编号的型号不存在（规格第 4 节）。 */
     GPU_MODEL_NOT_FOUND("GPU_MODEL_NOT_FOUND", 404),
+    /** 专业评测：指定编号的评测不存在（规格第 4 节）。 */
+    BENCHMARK_NOT_FOUND("BENCHMARK_NOT_FOUND", 404),
 
     /** AI 推荐：选型需求不存在或不属于当前账号（规格第 4 节，按不可见处理）。 */
     DEMAND_NOT_FOUND("DEMAND_NOT_FOUND", 404),
