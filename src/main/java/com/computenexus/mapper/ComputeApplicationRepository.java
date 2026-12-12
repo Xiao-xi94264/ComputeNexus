@@ -113,6 +113,27 @@ public class ComputeApplicationRepository {
         return keyHolder.getKey().longValue();
     }
 
+    /**
+     * 把申请从期望状态流转到目标状态：只有当前状态仍等于期望状态时才写入，
+     * 影响行数为 0 表示状态已在并发中被其他事务改变或已是别的状态。
+     *
+     * <p>审批、退回、取消等动作共用这一条流转语句，使终态（已拒绝、已取消、已结算）
+     * 不能被再次流转由数据库谓词保证，而不只依赖读取时的检查。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int updateStatusIfCurrent(long applicationId, ComputeApplicationStatus expected,
+                                     ComputeApplicationStatus target) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET status = :target
+                WHERE id = :applicationId AND status = :expected
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("expected", expected.name())
+                .addValue("target", target.name()));
+    }
+
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
                                 Long applicantAccountId, MapSqlParameterSource params) {
         StringBuilder clause = new StringBuilder(" WHERE a.team_id = :teamId");

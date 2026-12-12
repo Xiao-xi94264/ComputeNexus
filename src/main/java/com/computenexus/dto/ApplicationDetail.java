@@ -1,5 +1,6 @@
 package com.computenexus.dto;
 
+import com.computenexus.domain.ApplicationApprovalRecord;
 import com.computenexus.domain.ApplicationSnapshot;
 import com.computenexus.domain.ComputeApplication;
 import com.computenexus.domain.ComputeApplicationStatus;
@@ -7,13 +8,15 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 /**
- * 算力申请详情：申请本身、经办人、算力租赁方案编号与适用快照。
+ * 算力申请详情：申请本身、经办人、算力租赁方案编号、适用快照与审批记录。
  *
  * <p>批准金额在尚未批准时省略，调用方据「缺失」判断申请还未产生批准额度。
  * {@code snapshot} 是适用的方案和报价快照（修订序号最大的一版）：提交、重提与方案变更
- * 各留一版，审批记录与申请变更状态由随后的票补充；尚无快照的记录省略该字段。
+ * 各留一版；{@code approvalRecords} 是按记录时间与编号升序展开的审批操作历史
+ * （规格第 4 节详情口径），尚无审批动作时为空列表。申请变更状态由随后的票补充。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ApplicationDetail(
@@ -31,17 +34,27 @@ public record ApplicationDetail(
         BigDecimal rentalDurationHours,
         ComputeApplicationStatus status,
         Instant recordedAt,
-        ApplicationSnapshotView snapshot) {
+        ApplicationSnapshotView snapshot,
+        List<ApplicationApprovalRecordView> approvalRecords) {
 
     /**
      * 从申请记录与适用快照装配详情：提交响应与详情读取共用同一装配，保证响应同源。
      */
     public static ApplicationDetail from(ComputeApplication application, ApplicationSnapshot snapshot) {
+        return from(application, snapshot, List.of());
+    }
+
+    /**
+     * 同一装配的完整形态：附带审批记录列表，供详情接口与决策响应复用。
+     */
+    public static ApplicationDetail from(ComputeApplication application, ApplicationSnapshot snapshot,
+                                         List<ApplicationApprovalRecord> approvalRecords) {
         return new ApplicationDetail(application.getId(), application.getTeamId(), application.getProjectId(),
                 application.getProjectName(), application.getApplicantAccountId(),
                 application.getApplicantUsername(), application.getHandlerAccountId(), application.getOfferId(),
                 application.getRequestedAmount(), application.getApprovedAmount(), application.getCurrency(),
                 application.getRentalDurationHours(), application.getStatus(), application.getRecordedAt(),
-                snapshot == null ? null : ApplicationSnapshotView.from(snapshot));
+                snapshot == null ? null : ApplicationSnapshotView.from(snapshot),
+                approvalRecords.stream().map(ApplicationApprovalRecordView::from).toList());
     }
 }

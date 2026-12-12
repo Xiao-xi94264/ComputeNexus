@@ -4,10 +4,13 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
+import com.computenexus.dto.ApplicationDecisionRequest;
+import com.computenexus.dto.ApplicationDecisionResponse;
 import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
 import com.computenexus.dto.ApplicationSubmissionRequest;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.service.ApplicationDecisionService;
 import com.computenexus.service.ApplicationSubmissionService;
 import com.computenexus.service.ComputeApplicationQueryService;
 import com.computenexus.service.CurrentAccountService;
@@ -41,12 +44,16 @@ public class ApplicationController {
 
     private final ComputeApplicationQueryService computeApplicationQueryService;
 
+    private final ApplicationDecisionService applicationDecisionService;
+
     public ApplicationController(CurrentAccountService currentAccountService,
                                  ApplicationSubmissionService applicationSubmissionService,
-                                 ComputeApplicationQueryService computeApplicationQueryService) {
+                                 ComputeApplicationQueryService computeApplicationQueryService,
+                                 ApplicationDecisionService applicationDecisionService) {
         this.currentAccountService = currentAccountService;
         this.applicationSubmissionService = applicationSubmissionService;
         this.computeApplicationQueryService = computeApplicationQueryService;
+        this.applicationDecisionService = applicationDecisionService;
     }
 
     /**
@@ -95,6 +102,26 @@ public class ApplicationController {
                     ErrorCode.APPLICATION_AUTH_REQUIRED);
             return ResponseEntity.ok(Result.success(
                     computeApplicationQueryService.getApplication(applicationId, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 算力申请决策：批准、退回、拒绝共用同一入口；本票接线拒绝分支，返回处理后的申请、
+     * 审批记录与批准金额（规格第 4 节）。失败不改变状态或预算。
+     */
+    @PostMapping("/applications/{applicationId}/decisions")
+    public ResponseEntity<Result<ApplicationDecisionResponse>> decideApplication(
+            @PathVariable("applicationId") String applicationId,
+            @RequestBody ApplicationDecisionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何输入以外的状态。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    applicationDecisionService.decide(applicationId, request, account.getId())));
         } catch (BizException e) {
             return failure(e);
         }

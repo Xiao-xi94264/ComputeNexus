@@ -9,6 +9,7 @@ import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.mapper.ApplicationApprovalRecordRepository;
 import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.ComputeApplicationRepository;
 import com.computenexus.mapper.TeamRepository;
@@ -46,6 +47,8 @@ public class ComputeApplicationQueryService {
 
     private final ApplicationSnapshotRepository applicationSnapshotRepository;
 
+    private final ApplicationApprovalRecordRepository applicationApprovalRecordRepository;
+
     private final TeamRepository teamRepository;
 
     private final PermissionService permissionService;
@@ -54,11 +57,13 @@ public class ComputeApplicationQueryService {
 
     public ComputeApplicationQueryService(ComputeApplicationRepository computeApplicationRepository,
                                           ApplicationSnapshotRepository applicationSnapshotRepository,
+                                          ApplicationApprovalRecordRepository applicationApprovalRecordRepository,
                                           TeamRepository teamRepository,
                                           PermissionService permissionService,
                                           ApplicationViewScope applicationViewScope) {
         this.computeApplicationRepository = computeApplicationRepository;
         this.applicationSnapshotRepository = applicationSnapshotRepository;
+        this.applicationApprovalRecordRepository = applicationApprovalRecordRepository;
         this.teamRepository = teamRepository;
         this.permissionService = permissionService;
         this.applicationViewScope = applicationViewScope;
@@ -131,7 +136,8 @@ public class ComputeApplicationQueryService {
         }
         ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
                 .orElse(null);
-        return toDetail(application, snapshot);
+        return ApplicationDetail.from(application, snapshot,
+                applicationApprovalRecordRepository.findByApplicationId(applicationId));
     }
 
     private ApplicationListItem toListItem(ComputeApplication application) {
@@ -139,10 +145,6 @@ public class ComputeApplicationQueryService {
                 application.getProjectName(), application.getApplicantAccountId(),
                 application.getApplicantUsername(), application.getStatus(),
                 application.getRequestedAmount(), application.getCurrency(), application.getRecordedAt());
-    }
-
-    private ApplicationDetail toDetail(ComputeApplication application, ApplicationSnapshot snapshot) {
-        return ApplicationDetail.from(application, snapshot);
     }
 
     /**
