@@ -83,7 +83,10 @@ public enum ErrorCode {
     /** 团队预算：已固定币种被改写（规格第 4 节）。 */
     CURRENCY_MISMATCH("CURRENCY_MISMATCH", 409),
     /** 项目预算：项目不存在，或该项目不属于路径上的团队（规格第 4 节；不区分两者，避免探测他人项目）。 */
-    PROJECT_NOT_FOUND("PROJECT_NOT_FOUND", 404);
+    PROJECT_NOT_FOUND("PROJECT_NOT_FOUND", 404),
+
+    /** 团队成员：按唯一用户名定位添加对象时，该用户名没有对应的已注册账号。 */
+    USER_NOT_FOUND("USER_NOT_FOUND", 404);
 
     private final String code;
     private final int httpStatus;
