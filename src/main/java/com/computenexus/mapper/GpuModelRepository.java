@@ -7,7 +7,9 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * GPU 型号写入仓储。
@@ -17,10 +19,17 @@ import java.util.Objects;
  * {@code DuplicateKeyException}，服务层据此返回 {@code DUPLICATE_RECORD}；
  * Spring Data JDBC 的派生 {@code save} 只会把它包成 {@code DbActionExecutionException}。
  *
- * <p>本票只需写入；按编号读取留给后续需要引用 GPU 型号的入口（5、6 票）。
+ * <p>本类同时提供按编号读取：专业评测（5 票）与算力租赁方案（6 票）都要先确认引用的型号已存在，
+ * 读取只回传落库字段，不参与写入路径的判重。
  */
 @Component
 public class GpuModelRepository {
+
+    private static final String SELECT_GPU_MODEL_BY_ID = """
+            SELECT id, name, parameters, source_url
+            FROM gpu_model
+            WHERE id = :id
+            """;
 
     private static final String INSERT_GPU_MODEL = """
             INSERT INTO gpu_model (name, parameters, source_url)
@@ -60,6 +69,25 @@ public class GpuModelRepository {
         MapSqlParameterSource params = paramsOf(model);
         params.addValue("id", id);
         return jdbcTemplate.update(UPDATE_GPU_MODEL, params);
+    }
+
+    /**
+     * 按编号读取 GPU 型号，供引用型号的入口确认其已存在。
+     *
+     * @return 存在时返回落库的型号，编号不存在时为空
+     */
+    public Optional<GpuModel> findById(long id) {
+        List<GpuModel> found = jdbcTemplate.query(SELECT_GPU_MODEL_BY_ID,
+                new MapSqlParameterSource("id", id),
+                (rs, rowNum) -> {
+                    GpuModel model = new GpuModel();
+                    model.setId(rs.getLong("id"));
+                    model.setName(rs.getString("name"));
+                    model.setParameters(rs.getString("parameters"));
+                    model.setSourceUrl(rs.getString("source_url"));
+                    return model;
+                });
+        return found.stream().findFirst();
     }
 
     private MapSqlParameterSource paramsOf(GpuModel model) {
