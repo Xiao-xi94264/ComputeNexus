@@ -65,6 +65,12 @@ class AdminCollectionRunAccessTest {
 
     @AfterEach
     void cleanSeedTables() {
+        // 11 票起采集记录表落地并有真实读取：与报价目录一起清理，空页断言不再依赖表不存在。
+        jdbcTemplate.update("DELETE FROM collection_run");
+        jdbcTemplate.update("DELETE FROM reference_quote");
+        jdbcTemplate.update("DELETE FROM offer");
+        jdbcTemplate.update("DELETE FROM gpu_model");
+        jdbcTemplate.update("DELETE FROM platform");
         jdbcTemplate.update("DELETE FROM project");
         jdbcTemplate.update("DELETE FROM team_membership");
         jdbcTemplate.update("DELETE FROM team");
@@ -110,7 +116,7 @@ class AdminCollectionRunAccessTest {
         // 复用 2-1 的分页约定：页码从 1 开始，默认 20 条。
         assertThat(data.path("page").asInt()).isEqualTo(1);
         assertThat(data.path("pageSize").asInt()).isEqualTo(20);
-        // 采集记录表由 11 票建立，当前返回统一结构的空页而不是 404 或 500。
+        // 表内没有记录时仍返回统一结构的空页，而不是 404 或 500（真实读取由 11 票接通）。
         assertThat(data.path("items").isArray()).isTrue();
         assertThat(data.path("items")).isEmpty();
         assertThat(data.path("totalItems").asLong()).isZero();
