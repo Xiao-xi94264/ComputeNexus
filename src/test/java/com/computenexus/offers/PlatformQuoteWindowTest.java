@@ -292,17 +292,14 @@ class PlatformQuoteWindowTest {
     }
 
     private JsonNode getData(String path) throws Exception {
-        HttpResponse<String> response = get(path, null);
+        HttpResponse<String> response = get(path);
         assertThat(response.statusCode()).as("GET %s", path).isEqualTo(200);
         return objectMapper.readTree(response.body()).path("data");
     }
 
-    private HttpResponse<String> get(String path, String sessionId) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url(path))).GET();
-        if (sessionId != null) {
-            builder.header("Cookie", "JSESSIONID=" + sessionId);
-        }
-        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    private HttpResponse<String> get(String path) throws Exception {
+        return httpClient.send(HttpRequest.newBuilder(URI.create(url(path))).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private void assertAuthRequired(HttpResponse<String> response) throws Exception {
