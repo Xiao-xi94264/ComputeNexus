@@ -33,8 +33,12 @@ public class OfferComparisonController {
         try {
             return ResponseEntity.ok(Result.success(offerComparisonService.compare(request)));
         } catch (BizException e) {
-            HttpStatus status = HttpStatus.valueOf(e.getErrorCode().getHttpStatus());
-            return ResponseEntity.status(status).body(Result.failure(e.getErrorCode(), e.getMessage()));
+            return failure(e);
         }
+    }
+
+    private <T> ResponseEntity<Result<T>> failure(BizException e) {
+        HttpStatus status = HttpStatus.valueOf(e.getErrorCode().getHttpStatus());
+        return ResponseEntity.status(status).body(Result.failure(e.getErrorCode(), e.getMessage()));
     }
 }

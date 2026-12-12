@@ -100,7 +100,7 @@ public class OfferComparisonService {
 
     /**
      * 用户提出的最低要求的匹配结果：configuration 为自由文本，一律无法判定（已确认口径）。
-     * 未提出任何要求时返回 {@code null}，响应省略该字段。
+     * 未提出任何要求或要求均为空白时返回 {@code null}，响应省略该字段。
      */
     private List<RequirementMatchView> requirementMatches(OfferComparisonRequest.RequiredConditions conditions) {
         if (conditions == null) {
@@ -110,7 +110,7 @@ public class OfferComparisonService {
         addRequirementMatch(matches, "CPU", conditions.getMinCpu());
         addRequirementMatch(matches, "内存", conditions.getMinMemory());
         addRequirementMatch(matches, "存储", conditions.getMinStorage());
-        return matches;
+        return matches.isEmpty() ? null : matches;
     }
 
     private void addRequirementMatch(List<RequirementMatchView> matches, String condition, String requested) {
