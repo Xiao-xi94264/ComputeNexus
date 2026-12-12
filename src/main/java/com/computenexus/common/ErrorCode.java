@@ -20,7 +20,9 @@ public enum ErrorCode {
     /** 算力租赁方案：入参不合法（分页越界、编号非数字等）。 */
     INVALID_INPUT("INVALID_INPUT", 400),
     /** 算力租赁方案：指定编号的方案不存在。 */
-    OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404);
+    OFFER_NOT_FOUND("OFFER_NOT_FOUND", 404),
+    /** 团队成员：按唯一用户名定位添加对象时，该用户名没有对应的已注册账号。 */
+    USER_NOT_FOUND("USER_NOT_FOUND", 404);
 
     private final String code;
     private final int httpStatus;
