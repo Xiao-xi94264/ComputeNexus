@@ -64,8 +64,20 @@ public class CostEstimateService {
     public CostEstimateResponse estimate(String offerId, CostEstimateRequest request) {
         validatePositive(request == null ? null : request.getDurationHours(), DURATION_MESSAGE);
         validatePositive(request == null ? null : request.getQuantity(), QUANTITY_MESSAGE);
+        return estimate(offerQueryService.getPublicOffer(offerId), request);
+    }
 
-        Offer offer = offerQueryService.getPublicOffer(offerId);
+    /**
+     * 对调用者已读取的方案做估算，供需要在同一份方案与报价数据上同时生成
+     * 估算结果与其他产物的入口复用（如申请提交的快照），避免二次读取之间
+     * 报价被更新导致估算与快照取自不同版本。
+     *
+     * <p>入参校验由调用方负责：本方法不做时长与用量的正数校验。
+     *
+     * @param offer   已按公开读路径读取的方案，含最新报价
+     * @param request 可选的租用时长与计费用量
+     */
+    public CostEstimateResponse estimate(Offer offer, CostEstimateRequest request) {
         ReferenceQuote quote = offer.getLatestQuote();
         QuoteStatus status = offerQueryService.quoteStatus(quote);
 

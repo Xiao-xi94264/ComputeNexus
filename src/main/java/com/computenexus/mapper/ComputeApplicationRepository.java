@@ -4,6 +4,7 @@ import com.computenexus.domain.ComputeApplication;
 import com.computenexus.domain.ComputeApplicationStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 
 import java.sql.ResultSet;
@@ -13,12 +14,13 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 算力申请只读仓储。
+ * 算力申请仓储。
  *
  * <p>团队申请列表需要联查项目名称与申请人用户名并分页，详情需要同一组展示字段，
- * 因此使用显式 SQL 而不是派生的查询方法。写入（提交、快照、流转）留给随后的票。
+ * 因此使用显式 SQL 而不是派生的查询方法。
  *
  * <p>列表排序固定为记录时间倒序、同时间按编号倒序，使翻页结果稳定可复现。
+ * 写入目前只有初次提交（进入待审批）；审批、取消等状态流转由随后的票扩展。
  */
 @Component
 public class ComputeApplicationRepository {
@@ -79,6 +81,36 @@ public class ComputeApplicationRepository {
                 SELECT_WITH_DISPLAY_COLUMNS + " WHERE a.id = :applicationId",
                 new MapSqlParameterSource("applicationId", applicationId), this::mapApplication);
         return applications.stream().findFirst();
+    }
+
+    /**
+     * 写入一笔新申请并取回编号。状态、币种与记录时间由调用者按提交口径确定，不设默认值。
+     *
+     * @return 申请主键
+     */
+    public long insert(ComputeApplication application) {
+        GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update("""
+                INSERT INTO compute_application
+                    (team_id, project_id, applicant_account_id, handler_account_id, offer_id,
+                     requested_amount, approved_amount, currency, rental_duration_hours, status, recorded_at)
+                VALUES
+                    (:teamId, :projectId, :applicantAccountId, :handlerAccountId, :offerId,
+                     :requestedAmount, :approvedAmount, :currency, :rentalDurationHours, :status, :recordedAt)
+                """, new MapSqlParameterSource()
+                .addValue("teamId", application.getTeamId())
+                .addValue("projectId", application.getProjectId())
+                .addValue("applicantAccountId", application.getApplicantAccountId())
+                .addValue("handlerAccountId", application.getHandlerAccountId())
+                .addValue("offerId", application.getOfferId())
+                .addValue("requestedAmount", application.getRequestedAmount())
+                .addValue("approvedAmount", application.getApprovedAmount())
+                .addValue("currency", application.getCurrency())
+                .addValue("rentalDurationHours", application.getRentalDurationHours())
+                .addValue("status", application.getStatus() == null ? null : application.getStatus().name())
+                .addValue("recordedAt", application.getRecordedAt() == null
+                        ? null : Timestamp.from(application.getRecordedAt())), keyHolder);
+        return keyHolder.getKey().longValue();
     }
 
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
