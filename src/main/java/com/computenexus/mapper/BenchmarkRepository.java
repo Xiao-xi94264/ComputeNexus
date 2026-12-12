@@ -12,7 +12,7 @@ import java.util.Objects;
 /**
  * 专业评测写入仓储。
  *
- * <p>写入使用显式 SQL 而非派生仓储：V8 在「来源链接 + GPU 型号 + 测试任务 + 测试条件」上建了
+ * <p>写入使用显式 SQL 而非派生仓储：V10 在「来源链接 + GPU 型号 + 测试任务 + 测试条件」上建了
  * 唯一约束，显式 SQL 经 {@link NamedParameterJdbcTemplate} 执行时，唯一冲突会被翻译为
  * {@code DuplicateKeyException}，服务层据此返回 {@code DUPLICATE_RECORD}；
  * Spring Data JDBC 的派生 {@code save} 只会把它包成 {@code DbActionExecutionException}。

@@ -1,0 +1,122 @@
+package com.computenexus.mapper;
+
+import com.computenexus.domain.ComputeApplication;
+import com.computenexus.domain.ComputeApplicationStatus;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 算力申请只读仓储。
+ *
+ * <p>团队申请列表需要联查项目名称与申请人用户名并分页，详情需要同一组展示字段，
+ * 因此使用显式 SQL 而不是派生的查询方法。写入（提交、快照、流转）留给随后的票。
+ *
+ * <p>列表排序固定为记录时间倒序、同时间按编号倒序，使翻页结果稳定可复现。
+ */
+@Component
+public class ComputeApplicationRepository {
+
+    private static final String SELECT_WITH_DISPLAY_COLUMNS = """
+            SELECT a.id, a.team_id, a.project_id, a.applicant_account_id, a.handler_account_id, a.offer_id,
+                   a.requested_amount, a.approved_amount, a.currency, a.rental_duration_hours, a.status,
+                   a.recorded_at,
+                   p.name AS project_name,
+                   acc.username AS applicant_username
+            FROM compute_application a
+            JOIN project p ON p.id = a.project_id
+            JOIN account acc ON acc.id = a.applicant_account_id
+            """;
+
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+
+    public ComputeApplicationRepository(NamedParameterJdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /**
+     * 按团队取一页申请，可再按项目、状态与申请人限定范围。
+     *
+     * @param applicantAccountId 非空时只取该账号提交的申请，为空时不限定申请人
+     * @param limit              本页最多返回条数
+     * @param offset             跳过的记录数，用 long 避免页码过大时溢出
+     */
+    public List<ComputeApplication> findTeamApplications(long teamId, Long projectId,
+                                                         ComputeApplicationStatus status,
+                                                         Long applicantAccountId, int limit, long offset) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        StringBuilder sql = new StringBuilder(SELECT_WITH_DISPLAY_COLUMNS)
+                .append(filterClause(teamId, projectId, status, applicantAccountId, params))
+                .append(" ORDER BY a.recorded_at DESC, a.id DESC LIMIT :limit OFFSET :offset");
+        params.addValue("limit", limit);
+        params.addValue("offset", offset);
+        return jdbcTemplate.query(sql.toString(), params, this::mapApplication);
+    }
+
+    /**
+     * 统计同一筛选条件下的申请总数，用于计算分页信息。
+     */
+    public long countTeamApplications(long teamId, Long projectId, ComputeApplicationStatus status,
+                                      Long applicantAccountId) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String sql = "SELECT COUNT(*) FROM compute_application a"
+                + filterClause(teamId, projectId, status, applicantAccountId, params);
+        Long total = jdbcTemplate.queryForObject(sql, params, Long.class);
+        return total == null ? 0L : total;
+    }
+
+    /**
+     * 按编号读取单笔申请；编号不存在时返回空。
+     */
+    public Optional<ComputeApplication> findById(long applicationId) {
+        List<ComputeApplication> applications = jdbcTemplate.query(
+                SELECT_WITH_DISPLAY_COLUMNS + " WHERE a.id = :applicationId",
+                new MapSqlParameterSource("applicationId", applicationId), this::mapApplication);
+        return applications.stream().findFirst();
+    }
+
+    private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
+                                Long applicantAccountId, MapSqlParameterSource params) {
+        StringBuilder clause = new StringBuilder(" WHERE a.team_id = :teamId");
+        params.addValue("teamId", teamId);
+        if (projectId != null) {
+            clause.append(" AND a.project_id = :projectId");
+            params.addValue("projectId", projectId);
+        }
+        if (status != null) {
+            clause.append(" AND a.status = :status");
+            params.addValue("status", status.name());
+        }
+        if (applicantAccountId != null) {
+            clause.append(" AND a.applicant_account_id = :applicantAccountId");
+            params.addValue("applicantAccountId", applicantAccountId);
+        }
+        return clause.toString();
+    }
+
+    private ComputeApplication mapApplication(ResultSet rs, int rowNum) throws SQLException {
+        ComputeApplication application = new ComputeApplication();
+        application.setId(rs.getLong("id"));
+        application.setTeamId(rs.getLong("team_id"));
+        application.setProjectId(rs.getLong("project_id"));
+        application.setApplicantAccountId(rs.getLong("applicant_account_id"));
+        application.setHandlerAccountId(rs.getLong("handler_account_id"));
+        application.setOfferId(rs.getLong("offer_id"));
+        application.setRequestedAmount(rs.getBigDecimal("requested_amount"));
+        application.setApprovedAmount(rs.getBigDecimal("approved_amount"));
+        application.setCurrency(rs.getString("currency"));
+        application.setRentalDurationHours(rs.getBigDecimal("rental_duration_hours"));
+        application.setStatus(ComputeApplicationStatus.valueOf(rs.getString("status")));
+        Timestamp recordedAt = rs.getTimestamp("recorded_at");
+        application.setRecordedAt(recordedAt == null ? null : recordedAt.toInstant());
+        application.setProjectName(rs.getString("project_name"));
+        application.setApplicantUsername(rs.getString("applicant_username"));
+        return application;
+    }
+}

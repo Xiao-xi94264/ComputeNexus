@@ -16,20 +16,20 @@ import org.springframework.stereotype.Service;
  * <p>校验顺序固定：编号格式 → 请求体字段 → 引用的 GPU 型号存在性 → 写入。
  * 因此入参问题先于数据库访问报出；更新在写入前完成全部校验，校验失败时不会触碰原记录。
  *
- * <p>唯一组合「来源链接 + GPU 型号 + 测试任务 + 测试条件」由 V8 的唯一约束判定，
+ * <p>唯一组合「来源链接 + GPU 型号 + 测试任务 + 测试条件」由 V10 的唯一约束判定，
  * 撞约束时转成 {@code DUPLICATE_RECORD}；不在应用内先查后写，避免并发下漏判。
  * 来源判定沿用 {@link SourceLinkValidator} 的结构校验口径，不判断域名归属。
  */
 @Service
 public class BenchmarkMaintenanceService {
 
-    /** 与 V8 迁移 {@code benchmark.test_task VARCHAR(255)} 一致。 */
+    /** 与 V10 迁移 {@code benchmark.test_task VARCHAR(255)} 一致。 */
     private static final int TEST_TASK_MAX_LENGTH = 255;
 
-    /** 与 V8 迁移 {@code benchmark.test_condition VARCHAR(1024)} 一致。 */
+    /** 与 V10 迁移 {@code benchmark.test_condition VARCHAR(1024)} 一致。 */
     private static final int TEST_CONDITION_MAX_LENGTH = 1024;
 
-    /** 与 V8 迁移 {@code benchmark.test_result VARCHAR(2048)} 一致。 */
+    /** 与 V10 迁移 {@code benchmark.test_result VARCHAR(2048)} 一致。 */
     private static final int TEST_RESULT_MAX_LENGTH = 2048;
 
     private static final String BENCHMARK_ID_MESSAGE = "专业评测编号必须是正整数";

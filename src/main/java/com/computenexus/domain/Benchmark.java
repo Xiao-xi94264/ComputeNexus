@@ -7,7 +7,7 @@ import org.springframework.data.annotation.Id;
  *
  * <p>评测结果与 GPU 参数是不同来源的数据（ADR 0009）：专业评测必须关联已有 GPU 型号，
  * 并保留测试所用的任务与条件，否则同一型号的成绩无法比较。
- * 表结构见 V8 的 {@code benchmark}；唯一组合由数据库约束保证，不由本类判定。
+ * 表结构见 V10 的 {@code benchmark}；唯一组合由数据库约束保证，不由本类判定。
  */
 public class Benchmark {
 

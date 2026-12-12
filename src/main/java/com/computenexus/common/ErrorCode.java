@@ -68,7 +68,7 @@ public enum ErrorCode {
      */
     DEMAND_AUTH_REQUIRED("AUTH_REQUIRED", 401),
 
-    /** 团队预算：团队不存在，或当前账号不在该团队的预算查看范围内（不区分两者，避免探测团队）。 */
+    /** 团队不存在；预算接口对超出查看范围的团队也返回此码。 */
     TEAM_NOT_FOUND("TEAM_NOT_FOUND", 404),
     /** 团队预算：团队在查看范围内，但尚未配置团队预算。 */
     BUDGET_NOT_FOUND("BUDGET_NOT_FOUND", 404),
@@ -86,7 +86,25 @@ public enum ErrorCode {
     PROJECT_NOT_FOUND("PROJECT_NOT_FOUND", 404),
 
     /** 团队成员：按唯一用户名定位添加对象时，该用户名没有对应的已注册账号。 */
-    USER_NOT_FOUND("USER_NOT_FOUND", 404);
+    USER_NOT_FOUND("USER_NOT_FOUND", 404),
+
+    /**
+     * 算力申请：未登录或会话无效（规格第 4 节）。
+     *
+     * <p>与其他功能各自独立的同码常量一致：一个功能的错误码调整不应改变另一个功能的接口契约。
+     */
+    APPLICATION_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+
+    /**
+     * 算力申请：已登录但没有该团队的操作权限（规格第 4 节）。
+     *
+     * <p>code 为 {@code FORBIDDEN}，与通用码 {@link #FORBIDDEN}（code 为 {@code 403}）同状态码、
+     * 不同 code：算力申请按规格第 4 节返回符号码，地基入口继续返回数字码。
+     */
+    APPLICATION_FORBIDDEN("FORBIDDEN", 403),
+
+    /** 算力申请：申请不存在或超出查看范围，两者返回同一结果（规格第 4 节，按不可见处理）。 */
+    APPLICATION_NOT_FOUND("APPLICATION_NOT_FOUND", 404);
 
     private final String code;
     private final int httpStatus;
