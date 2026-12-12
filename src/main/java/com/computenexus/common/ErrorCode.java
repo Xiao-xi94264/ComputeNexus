@@ -104,7 +104,28 @@ public enum ErrorCode {
     APPLICATION_FORBIDDEN("FORBIDDEN", 403),
 
     /** 算力申请：申请不存在或超出查看范围，两者返回同一结果（规格第 4 节，按不可见处理）。 */
-    APPLICATION_NOT_FOUND("APPLICATION_NOT_FOUND", 404);
+    APPLICATION_NOT_FOUND("APPLICATION_NOT_FOUND", 404),
+
+    /**
+     * 费用登记：未登录或会话无效（规格第 4 节）。
+     *
+     * <p>与其他功能各自独立的同码常量一致：一个功能的错误码调整不应改变另一个功能的接口契约。
+     */
+    EXPENSE_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+
+    /**
+     * 费用登记：已登录，但没有所属团队负责人权限，不能确认、退回或更正费用（规格第 1、4 节）。
+     *
+     * <p>code 为 {@code FORBIDDEN}，与通用码 {@link #FORBIDDEN}（code 为 {@code 403}）同状态码、
+     * 不同 code：费用登记按规格第 4 节返回符号码，地基入口继续返回数字码。
+     */
+    EXPENSE_FORBIDDEN("FORBIDDEN", 403),
+
+    /**
+     * 费用登记：该算力申请没有费用登记，或费用登记超出查看范围，两者返回同一结果
+     * （规格第 4 节，按不可见处理）。
+     */
+    EXPENSE_NOT_FOUND("EXPENSE_NOT_FOUND", 404);
 
     private final String code;
     private final int httpStatus;
