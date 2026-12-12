@@ -56,6 +56,17 @@ public enum ErrorCode {
     ADMIN_FORBIDDEN("FORBIDDEN", 403),
 
     /**
+     * 官方租赁入口：请求的入口状态不在规格 2.3 允许的流转内（规格第 4 节列出本码）。
+     *
+     * <p>允许的流转共四条：尚未确认可用、已确认失效 → 已确认可用；尚未确认可用、已确认可用 →
+     * 已确认失效。其余一律按 2.4 节「未列为允许的状态流转一律拒绝，并保留原状态」处理；同状态
+     * 重复提交没有新状态可写入，同样按未列出的流转拒绝。已确认可用的入口更换地址时由
+     * {@code OfferConfiguration#entryStatusAfterEntryUrlChange(String)} 直接回落到尚未确认可用，
+     * 不经过本码。
+     */
+    INVALID_TRANSITION("INVALID_TRANSITION", 409),
+
+    /**
      * 算力租赁方案：与既有记录的唯一约束冲突（规格第 4 节）。
      *
      * <p>判重口径按各入口所属规格第 3 节：GPU 型号按来源链接；
