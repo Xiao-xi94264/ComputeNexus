@@ -68,7 +68,10 @@ public enum ErrorCode {
     /** 团队预算：新额度低于已确认支出与已占用预算之和（规格第 4 节）。 */
     BUDGET_LIMIT_TOO_LOW("BUDGET_LIMIT_TOO_LOW", 409),
     /** 团队预算：已固定币种被改写（规格第 4 节）。 */
-    CURRENCY_MISMATCH("CURRENCY_MISMATCH", 409);
+    CURRENCY_MISMATCH("CURRENCY_MISMATCH", 409),
+
+    /** 团队成员：按唯一用户名定位添加对象时，该用户名没有对应的已注册账号。 */
+    USER_NOT_FOUND("USER_NOT_FOUND", 404);
 
     private final String code;
     private final int httpStatus;
