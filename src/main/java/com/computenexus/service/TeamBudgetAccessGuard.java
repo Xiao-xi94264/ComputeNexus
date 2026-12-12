@@ -30,6 +30,8 @@ public class TeamBudgetAccessGuard {
 
     private static final String LEDGER_FORBIDDEN_MESSAGE = "只有所属团队负责人可以读取完整预算流水";
 
+    private static final String PROJECT_BUDGET_FORBIDDEN_MESSAGE = "只有所属团队负责人可以查看或配置项目预算";
+
     private final PermissionService permissionService;
 
     public TeamBudgetAccessGuard(PermissionService permissionService) {
@@ -65,6 +67,17 @@ public class TeamBudgetAccessGuard {
     @Transactional(readOnly = true)
     public void requireLedgerAccess(Long teamId, Account account) {
         requireOwnerScope(teamId, account, LEDGER_FORBIDDEN_MESSAGE);
+    }
+
+    /**
+     * 项目预算门禁：项目上限的读取与配置都只允许所属团队负责人。
+     *
+     * <p>先按团队范围判定：不是成员也不是负责人返回 {@code 404 TEAM_NOT_FOUND}；
+     * 在团队范围内但不是负责人返回 {@code 403 FORBIDDEN}。项目归属由调用方在通过本门禁后校验。
+     */
+    @Transactional(readOnly = true)
+    public void requireProjectBudgetAccess(Long teamId, Account account) {
+        requireOwnerScope(teamId, account, PROJECT_BUDGET_FORBIDDEN_MESSAGE);
     }
 
     private void requireOwnerScope(Long teamId, Account account, String forbiddenMessage) {
