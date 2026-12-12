@@ -1,0 +1,145 @@
+package com.computenexus.domain;
+
+import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.Transient;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+/**
+ * 费用登记（Spring Data JDBC 实体）：在已批准的算力申请下登记的实际租赁费用。
+ *
+ * <p>一笔算力申请至多一份费用登记，登记人初始等于该申请的申请人，负责人接手离队成员的登记时改写，
+ * 因此登记人与算力申请的原申请人分成两处记录。
+ *
+ * <p>所属团队、所属项目与申请人来自算力申请，读取时联表取得，不是本表的列：
+ * 团队与项目归属只在算力申请上保存一份，避免两处漂移。登记人用户名与所属团队的
+ * 模拟业务数据标记同理，只用于展示与读取边界判定。
+ */
+public class Expense {
+
+    @Id
+    private Long id;
+
+    /** 算力申请：一笔申请至多一份费用登记。 */
+    private Long applicationId;
+
+    /** 登记人：提交或重提这笔费用登记的用户。 */
+    private Long registrarAccountId;
+
+    /** 金额币种，沿用所属团队预算的币种。 */
+    private String currency;
+
+    /** 实际费用：本笔登记的费用合计。 */
+    private BigDecimal actualAmount;
+
+    /** 状态，列名由字段名派生为 status。 */
+    private ExpenseStatus status;
+
+    /** 记录时间。 */
+    private Instant recordedAt;
+
+    /** 展示与范围判定用：所属团队，来自算力申请。 */
+    @Transient
+    private Long teamId;
+
+    /** 范围判定用：算力申请的原申请人，来自算力申请。 */
+    @Transient
+    private Long applicantAccountId;
+
+    /** 展示用：登记人用户名，查询时联表取得。 */
+    @Transient
+    private String registrarUsername;
+
+    /** 展示用：所属团队是否为模拟业务数据，查询时联表取得。 */
+    @Transient
+    private boolean simulatedBusinessData;
+
+    public Long getId() {
+        return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public Long getApplicationId() {
+        return applicationId;
+    }
+
+    public void setApplicationId(Long applicationId) {
+        this.applicationId = applicationId;
+    }
+
+    public Long getRegistrarAccountId() {
+        return registrarAccountId;
+    }
+
+    public void setRegistrarAccountId(Long registrarAccountId) {
+        this.registrarAccountId = registrarAccountId;
+    }
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public void setCurrency(String currency) {
+        this.currency = currency;
+    }
+
+    public BigDecimal getActualAmount() {
+        return actualAmount;
+    }
+
+    public void setActualAmount(BigDecimal actualAmount) {
+        this.actualAmount = actualAmount;
+    }
+
+    public ExpenseStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(ExpenseStatus status) {
+        this.status = status;
+    }
+
+    public Instant getRecordedAt() {
+        return recordedAt;
+    }
+
+    public void setRecordedAt(Instant recordedAt) {
+        this.recordedAt = recordedAt;
+    }
+
+    public Long getTeamId() {
+        return teamId;
+    }
+
+    public void setTeamId(Long teamId) {
+        this.teamId = teamId;
+    }
+
+    public Long getApplicantAccountId() {
+        return applicantAccountId;
+    }
+
+    public void setApplicantAccountId(Long applicantAccountId) {
+        this.applicantAccountId = applicantAccountId;
+    }
+
+    public String getRegistrarUsername() {
+        return registrarUsername;
+    }
+
+    public void setRegistrarUsername(String registrarUsername) {
+        this.registrarUsername = registrarUsername;
+    }
+
+    public boolean isSimulatedBusinessData() {
+        return simulatedBusinessData;
+    }
+
+    public void setSimulatedBusinessData(boolean simulatedBusinessData) {
+        this.simulatedBusinessData = simulatedBusinessData;
+    }
+}
