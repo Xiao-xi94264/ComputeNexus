@@ -4,10 +4,13 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.Result;
 import com.computenexus.dto.OfferConfigurationRequest;
 import com.computenexus.dto.OfferConfigurationResponse;
+import com.computenexus.dto.OfferEntryStatusRequest;
+import com.computenexus.dto.OfferEntryStatusResponse;
 import com.computenexus.dto.ReferenceQuoteRequest;
 import com.computenexus.dto.ReferenceQuoteResponse;
 import com.computenexus.service.AdminAccessGuard;
 import com.computenexus.service.OfferConfigurationService;
+import com.computenexus.service.OfferEntryStatusService;
 import com.computenexus.service.QuoteRegistrationResult;
 import com.computenexus.service.ReferenceQuoteRegistrationService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,10 +30,11 @@ import org.springframework.web.bind.annotation.RestController;
  * 已登录但没有管理员权限返回 403 / {@code FORBIDDEN}；只有通过门禁的请求才进入校验与写入，
  * 因此身份失败时不会改动任何记录。
  *
- * <p>新建返回 201，更新返回 200；业务错误由服务层抛出 {@link BizException}，在本类统一转成规格
- * 第 4 节约定的错误码（400 {@code INVALID_INPUT}、404 {@code PLATFORM_NOT_FOUND} /
+ * <p>新建返回 201，更新与入口核对返回 200；业务错误由服务层抛出 {@link BizException}，在本类统一
+ * 转成规格第 4 节约定的错误码（400 {@code INVALID_INPUT}、404 {@code PLATFORM_NOT_FOUND} /
  * {@code GPU_MODEL_NOT_FOUND} / {@code OFFER_NOT_FOUND}、409 {@code DUPLICATE_RECORD} /
- * {@code QUOTE_CONFLICT}、422 {@code INVALID_SOURCE} / {@code INVALID_QUOTE}）。
+ * {@code QUOTE_CONFLICT} / {@code INVALID_TRANSITION}、422 {@code INVALID_SOURCE} /
+ * {@code INVALID_QUOTE}）。
  *
  * <p>报价登记同样返回 201，但原样重复登记是幂等命中：规格第 4 节要求此时返回 200 与已有报价，
  * 因此该入口按服务层给出的 {@code created} 决定状态码。
@@ -45,12 +49,16 @@ public class AdminOfferController {
 
     private final ReferenceQuoteRegistrationService referenceQuoteRegistrationService;
 
+    private final OfferEntryStatusService offerEntryStatusService;
+
     public AdminOfferController(AdminAccessGuard adminAccessGuard,
                                 OfferConfigurationService offerConfigurationService,
-                                ReferenceQuoteRegistrationService referenceQuoteRegistrationService) {
+                                ReferenceQuoteRegistrationService referenceQuoteRegistrationService,
+                                OfferEntryStatusService offerEntryStatusService) {
         this.adminAccessGuard = adminAccessGuard;
         this.offerConfigurationService = offerConfigurationService;
         this.referenceQuoteRegistrationService = referenceQuoteRegistrationService;
+        this.offerEntryStatusService = offerEntryStatusService;
     }
 
     /**
@@ -101,6 +109,24 @@ public class AdminOfferController {
             QuoteRegistrationResult result = referenceQuoteRegistrationService.register(offerId, request);
             HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
             return ResponseEntity.status(status).body(Result.success(ReferenceQuoteResponse.of(result.quote())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 核对指定编号方案的官方租赁入口：确认可用、核实失效，或在地址变更后回到尚未确认可用。
+     *
+     * <p>只写入口状态与入口地址，方案配置与参考报价不受影响。
+     */
+    @PutMapping("/{offerId}/entry-status")
+    public ResponseEntity<Result<OfferEntryStatusResponse>> updateEntryStatus(
+            @PathVariable("offerId") String offerId,
+            @RequestBody(required = false) OfferEntryStatusRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            adminAccessGuard.requireAdmin(httpRequest);
+            return ResponseEntity.ok(Result.success(offerEntryStatusService.update(offerId, request)));
         } catch (BizException e) {
             return failure(e);
         }

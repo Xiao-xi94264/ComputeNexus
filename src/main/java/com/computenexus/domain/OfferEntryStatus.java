@@ -16,5 +16,24 @@ public enum OfferEntryStatus {
     CONFIRMED_AVAILABLE,
 
     /** 已确认失效：关闭跳转，保留入口状态供查看。 */
-    CONFIRMED_INVALID
+    CONFIRMED_INVALID;
+
+    /**
+     * 管理员核对后能否从当前状态到达目标状态（规格 2.3 前两行）。
+     *
+     * <p>允许的流转只有：尚未确认可用 → 已确认可用、尚未确认可用 → 已确认失效、
+     * 已确认失效 → 已确认可用、已确认可用 → 已确认失效。目标与当前相同不算流转
+     * （2.4 节：未列为允许的状态流转一律拒绝）；尚未确认可用只能由地址变更回落产生，
+     * 不能由管理员直接请求。
+     *
+     * @param target 本次请求的入口状态
+     * @return 该流转是否在规格允许的列表内
+     */
+    public boolean canTransitionTo(OfferEntryStatus target) {
+        return switch (this) {
+            case UNCONFIRMED -> target == CONFIRMED_AVAILABLE || target == CONFIRMED_INVALID;
+            case CONFIRMED_AVAILABLE -> target == CONFIRMED_INVALID;
+            case CONFIRMED_INVALID -> target == CONFIRMED_AVAILABLE;
+        };
+    }
 }
