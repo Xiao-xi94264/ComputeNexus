@@ -8,6 +8,8 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -46,6 +48,13 @@ public class OfferConfigurationRepository {
                    source_url, rental_entry_url, entry_status
             FROM offer
             WHERE id = :id
+            """;
+
+    /** 与 {@link #SELECT_OFFER} 同列集合，供组合查询拼接自己的 WHERE 子句。 */
+    private static final String SELECT_OFFER_COLUMNS = """
+            SELECT id, platform_id, gpu_model_id, gpu_count, configuration,
+                   source_url, rental_entry_url, entry_status
+            FROM offer
             """;
 
     /**
@@ -105,19 +114,44 @@ public class OfferConfigurationRepository {
      */
     public Optional<OfferConfiguration> findById(long id) {
         List<OfferConfiguration> offers = jdbcTemplate.query(SELECT_OFFER,
-                new MapSqlParameterSource("id", id), (rs, rowNum) -> {
-                    OfferConfiguration offer = new OfferConfiguration();
-                    offer.setId(rs.getLong("id"));
-                    offer.setPlatformId(rs.getLong("platform_id"));
-                    offer.setGpuModelId(rs.getLong("gpu_model_id"));
-                    offer.setGpuCount(rs.getInt("gpu_count"));
-                    offer.setConfiguration(rs.getString("configuration"));
-                    offer.setSourceUrl(rs.getString("source_url"));
-                    offer.setRentalEntryUrl(rs.getString("rental_entry_url"));
-                    offer.setEntryStatus(OfferEntryStatus.valueOf(rs.getString("entry_status")));
-                    return offer;
-                });
+                new MapSqlParameterSource("id", id), this::mapOffer);
         return offers.stream().findFirst();
+    }
+
+    /**
+     * 按方案组合唯一约束的字段读取既有方案：第三方平台、来源链接、GPU 型号、卡数与配套配置
+     * （V6 的组合唯一约束，规格第 3 节）。
+     *
+     * <p>CSV 导入用本方法判断一行应登记到哪个已有方案：完全命中则复用该方案登记报价，
+     * 未命中则按同一组合新建。官方租赁入口地址与入口状态不在组合内，不影响命中判定。
+     */
+    public Optional<OfferConfiguration> findByCombination(long platformId, String sourceUrl,
+                                                          long gpuModelId, int gpuCount, String configuration) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        params.addValue("platformId", platformId);
+        params.addValue("sourceUrl", sourceUrl);
+        params.addValue("gpuModelId", gpuModelId);
+        params.addValue("gpuCount", gpuCount);
+        params.addValue("configuration", configuration);
+        List<OfferConfiguration> offers = jdbcTemplate.query(SELECT_OFFER_COLUMNS
+                        + " WHERE platform_id = :platformId AND source_url = :sourceUrl"
+                        + " AND gpu_model_id = :gpuModelId AND gpu_count = :gpuCount"
+                        + " AND configuration = :configuration",
+                params, this::mapOffer);
+        return offers.stream().findFirst();
+    }
+
+    private OfferConfiguration mapOffer(ResultSet rs, int rowNum) throws SQLException {
+        OfferConfiguration offer = new OfferConfiguration();
+        offer.setId(rs.getLong("id"));
+        offer.setPlatformId(rs.getLong("platform_id"));
+        offer.setGpuModelId(rs.getLong("gpu_model_id"));
+        offer.setGpuCount(rs.getInt("gpu_count"));
+        offer.setConfiguration(rs.getString("configuration"));
+        offer.setSourceUrl(rs.getString("source_url"));
+        offer.setRentalEntryUrl(rs.getString("rental_entry_url"));
+        offer.setEntryStatus(OfferEntryStatus.valueOf(rs.getString("entry_status")));
+        return offer;
     }
 
     private MapSqlParameterSource paramsOf(OfferConfiguration offer) {

@@ -72,7 +72,7 @@ public class OfferConfigurationService {
      */
     @Transactional
     public OfferConfigurationResponse create(OfferConfigurationRequest request) {
-        OfferConfiguration offer = validated(request);
+        OfferConfiguration offer = validate(request);
         Platform platform = requirePlatform(offer.getPlatformId());
         GpuModel gpuModel = requireGpuModel(offer.getGpuModelId());
         offer.setEntryStatus(OfferEntryStatus.UNCONFIRMED);
@@ -104,7 +104,7 @@ public class OfferConfigurationService {
     public OfferConfigurationResponse update(String rawOfferId, OfferConfigurationRequest request) {
         long offerId = parseOfferId(rawOfferId);
         // 校验在写入前完成：入参不合规或来源不合规时，原记录不会被更新语句碰到。
-        OfferConfiguration offer = validated(request);
+        OfferConfiguration offer = validate(request);
         OfferConfiguration current = offerConfigurationRepository.findById(offerId)
                 .orElseThrow(() -> new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE));
         Platform platform = requirePlatform(offer.getPlatformId());
@@ -122,6 +122,19 @@ public class OfferConfigurationService {
         }
         offer.setId(offerId);
         return OfferConfigurationResponse.of(offer, platform, gpuModel);
+    }
+
+    /**
+     * 校验方案配置请求并返回可直接写入的方案对象，不做任何写入。
+     *
+     * <p>供本服务的新建与更新复用，也供 CSV 导入在按方案组合查找既有记录前先取得
+     * 规整后的字段（规格第 4 节：CSV 行逐条应用第 2 节规则，校验口径与单条维护一致）。
+     *
+     * @throws BizException 引用编号、卡数或配套配置不合法返回 {@link ErrorCode#INVALID_INPUT}；
+     *                      来源链接或入口地址不合规返回 {@link ErrorCode#INVALID_SOURCE}
+     */
+    public OfferConfiguration validate(OfferConfigurationRequest request) {
+        return validated(request);
     }
 
     private OfferConfiguration validated(OfferConfigurationRequest request) {
