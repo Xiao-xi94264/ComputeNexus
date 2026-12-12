@@ -28,6 +28,25 @@ public class TeamBudget {
     }
 
     /**
+     * 首次配置：币种在此时固定，已确认支出与已占用预算从零开始。
+     * 小数位由 {@code team_budget} 的 {@code DECIMAL(14, 2)} 列决定，实体不重复声明精度。
+     */
+    public TeamBudget(Long teamId, String currency, BigDecimal totalBudget) {
+        this.teamId = teamId;
+        this.currency = currency;
+        this.totalBudget = totalBudget;
+        this.confirmedExpense = BigDecimal.ZERO;
+        this.occupiedBudget = BigDecimal.ZERO;
+    }
+
+    /**
+     * 已确认支出与已占用预算之和：降低额度时的下限。
+     */
+    public BigDecimal usedBudget() {
+        return confirmedExpense.add(occupiedBudget);
+    }
+
+    /**
      * 可用预算：团队总预算减去已确认支出与已占用预算。
      */
     public BigDecimal availableBudget() {

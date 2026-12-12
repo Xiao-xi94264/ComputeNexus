@@ -30,8 +30,12 @@ public enum ErrorCode {
     BUDGET_AUTH_REQUIRED("AUTH_REQUIRED", 401),
     /** 团队预算：已登录，但不具备修改额度或读取完整流水的权限（规格第 4 节）。 */
     BUDGET_FORBIDDEN("FORBIDDEN", 403),
-    /** 团队预算：金额为空或为负数（规格第 4 节）。 */
-    INVALID_AMOUNT("INVALID_AMOUNT", 422);
+    /** 团队预算：金额为空、为负数或小数位超过两位（规格第 4 节）。 */
+    INVALID_AMOUNT("INVALID_AMOUNT", 422),
+    /** 团队预算：新额度低于已确认支出与已占用预算之和（规格第 4 节）。 */
+    BUDGET_LIMIT_TOO_LOW("BUDGET_LIMIT_TOO_LOW", 409),
+    /** 团队预算：已固定币种被改写（规格第 4 节）。 */
+    CURRENCY_MISMATCH("CURRENCY_MISMATCH", 409);
 
     private final String code;
     private final int httpStatus;

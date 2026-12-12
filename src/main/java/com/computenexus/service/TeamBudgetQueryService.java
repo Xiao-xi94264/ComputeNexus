@@ -36,8 +36,7 @@ public class TeamBudgetQueryService {
         TeamBudget budget = teamBudgetRepository.findByTeamId(teamId)
                 .orElseThrow(() -> new BizException(ErrorCode.BUDGET_NOT_FOUND, BUDGET_NOT_FOUND_MESSAGE));
         if (scope == BudgetScope.OWNER) {
-            return new TeamBudgetOwnerView(budget.getCurrency(), budget.getTotalBudget(),
-                    budget.getConfirmedExpense(), budget.getOccupiedBudget(), budget.availableBudget());
+            return TeamBudgetOwnerView.of(budget);
         }
         return new TeamBudgetMemberView(budget.getCurrency(), budget.availableBudget());
     }

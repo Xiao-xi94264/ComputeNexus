@@ -28,8 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 01 票验收：团队预算读取与维护门禁。
  *
  * <p>使用真实内嵌容器、真实 H2 + Flyway 迁移、真实登录会话与真实团队成员关系。
- * 读取入口是本票的正式 HTTP 入口；预算配置与完整流水尚无正式处理器，
- * 由测试源集内的 {@link BudgetGateTestController} 调用同一套门禁验证维护与流水范围。
+ * 读取与配置都打正式 HTTP 入口；完整流水尚无正式处理器，由测试源集内的
+ * {@link BudgetGateTestController} 调用同一套门禁验证流水范围。
  *
  * <p>验收数据直接按迁移后的最小表结构写入，不并入正式种子数据。
  */
