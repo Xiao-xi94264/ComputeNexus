@@ -67,6 +67,19 @@ public class OfferQueryService {
     }
 
     /**
+     * 按字符串编号读取单个公开方案及其最新报价，供同一公开读路径的其他入口复用。
+     *
+     * @param offerId 方案编号，必须为正整数
+     * @throws BizException 编号非法返回 {@link ErrorCode#INVALID_INPUT}，方案不存在返回
+     *                      {@link ErrorCode#OFFER_NOT_FOUND}
+     */
+    public Offer getPublicOffer(String offerId) {
+        long id = parseOfferId(offerId);
+        return offerRepository.findOffer(id)
+                .orElseThrow(() -> new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE));
+    }
+
+    /**
      * 公开方案详情：配置、来源链接、最新可展示报价与入口状态。
      *
      * @param offerId 方案编号，必须为正整数
@@ -74,9 +87,7 @@ public class OfferQueryService {
      *                      {@link ErrorCode#OFFER_NOT_FOUND}
      */
     public OfferDetail getOfferDetail(String offerId) {
-        long id = parseOfferId(offerId);
-        Offer offer = offerRepository.findOffer(id)
-                .orElseThrow(() -> new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE));
+        Offer offer = getPublicOffer(offerId);
         return new OfferDetail(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getSourceUrl(), offer.getEntryStatus(),
                 publicRentalEntryUrl(offer), toQuoteView(offer.getLatestQuote()));
@@ -101,8 +112,9 @@ public class OfferQueryService {
 
     /**
      * 报价展示状态：没有成功核验的报价为待核验；当前时间达到到期时间即进入历史报价。
+     * 公开，供同一公开读路径的其他入口共用同一状态判定口径。
      */
-    private QuoteStatus quoteStatus(ReferenceQuote quote) {
+    public QuoteStatus quoteStatus(ReferenceQuote quote) {
         if (quote == null) {
             return QuoteStatus.PENDING_VERIFICATION;
         }
