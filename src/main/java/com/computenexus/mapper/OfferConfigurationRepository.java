@@ -48,6 +48,16 @@ public class OfferConfigurationRepository {
             WHERE id = :id
             """;
 
+    /**
+     * 入口维护只改入口状态与入口地址两列：平台、型号、卡数、配套配置、来源链接与所有报价记录
+     * 都不在语句里，入口核对因此不可能改动方案配置或报价时效（13 票验收）。
+     */
+    private static final String UPDATE_ENTRY = """
+            UPDATE offer
+            SET rental_entry_url = :rentalEntryUrl, entry_status = :entryStatus
+            WHERE id = :id
+            """;
+
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
     public OfferConfigurationRepository(NamedParameterJdbcTemplate jdbcTemplate) {
@@ -75,6 +85,19 @@ public class OfferConfigurationRepository {
         MapSqlParameterSource params = paramsOf(offer);
         params.addValue("id", id);
         return jdbcTemplate.update(UPDATE_OFFER, params);
+    }
+
+    /**
+     * 入口维护：只写入口地址与入口状态两列。
+     *
+     * @return 受影响的记录数：编号不存在时为 0
+     */
+    public int updateEntry(long id, String rentalEntryUrl, OfferEntryStatus entryStatus) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        params.addValue("id", id);
+        params.addValue("rentalEntryUrl", rentalEntryUrl);
+        params.addValue("entryStatus", entryStatus.name());
+        return jdbcTemplate.update(UPDATE_ENTRY, params);
     }
 
     /**
