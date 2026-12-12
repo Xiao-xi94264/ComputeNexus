@@ -26,7 +26,8 @@ public enum ErrorCode {
     /**
      * 算力租赁方案：来源链接不合规，或缺失（规格第 4 节）。
      *
-     * <p>来源链接指用于核对数据的原始公开页面地址，因此只接受带主机的 http/https 绝对地址。
+     * <p>来源链接指用于核对数据的原始公开页面地址，因此只接受带主机的 http/https 绝对地址；
+     * 判定口径统一由 {@link SourceLinkValidator} 提供，不在各入口分别定义。
      * 同一功能规格第 4 节在平台、GPU 型号、方案、报价与入口维护各入口使用同一符号码，
      * 本常量按其口径声明，不跨功能复用。
      */
@@ -42,13 +43,6 @@ public enum ErrorCode {
      */
     ADMIN_FORBIDDEN("FORBIDDEN", 403),
 
-    /**
-     * 算力租赁方案：提交的来源链接不符合结构校验要求（规格第 4 节）。
-     *
-     * <p>GPU 型号与第三方平台登记共用本码；判定口径统一由
-     * {@link SourceLinkValidator} 提供，不在各入口分别定义。
-     */
-    INVALID_SOURCE("INVALID_SOURCE", 422),
     /** 算力租赁方案：与既有记录的唯一约束冲突（规格第 4 节；GPU 型号按来源链接判重）。 */
     DUPLICATE_RECORD("DUPLICATE_RECORD", 409),
     /** GPU 型号：指定编号的型号不存在（规格第 4 节）。 */
