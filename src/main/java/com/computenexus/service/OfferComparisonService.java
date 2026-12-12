@@ -8,16 +8,19 @@ import com.computenexus.dto.CostEstimateResponse;
 import com.computenexus.dto.OfferComparisonItem;
 import com.computenexus.dto.OfferComparisonRequest;
 import com.computenexus.dto.OfferComparisonResponse;
+import com.computenexus.dto.PriceRankingEntry;
+import com.computenexus.dto.PriceRankingGroup;
 import com.computenexus.dto.RequirementMatchView;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 方案对比：一次请求并排展示去重后的方案配置与费用结果。
+ * 方案对比：一次请求并排展示去重后的方案配置、费用结果与默认价格排名。
  *
  * <p>公开接口，不判断调用者身份。方案读取、编号校验与报价状态判定复用
  * {@link OfferQueryService} 与 {@link CostEstimateService} 的公开读路径，
@@ -32,7 +35,14 @@ import java.util.Map;
  * （无法判定），不计达标也不计不达标，要求原文回显供并排查看。结构化配套参数
  * 属算力租赁方案功能的后续演进，不属本票范围。
  *
- * <p>价格排名与预算筛选由 04、05 票在同一响应上扩展，本服务不输出排名与预算结果。
+ * <p>默认价格排名（04 票，ADR 0006–0008、0010）：只在同 GPU 型号、同卡数、
+ * 同币种的可比范围内排名，组内按预计总费用升序、同价按方案编号升序稳定排序。
+ * 只有报价有效且预计总费用完整的方案参与排名；缺费、待核验与历史报价保留在
+ * 对比列表中展示，但不获得默认价格名次。组间顺序按对比列表首次出现顺序保持稳定。
+ * 用户明确的配套要求匹配结果一律无法判定，无法判定不计达标也不计不达标，
+ * 经用户确认不影响默认排名资格。
+ *
+ * <p>预算筛选由 05 票在同一响应上扩展，本服务不输出预算结果。
  */
 @Service
 public class OfferComparisonService {
@@ -85,7 +95,38 @@ public class OfferComparisonService {
         for (Long id : uniqueIds.keySet()) {
             items.add(toComparisonItem(id, request.getRequiredConditions(), costRequest));
         }
-        return new OfferComparisonResponse(items);
+        return new OfferComparisonResponse(items, priceRankings(items));
+    }
+
+    /**
+     * 默认价格排名：按 GPU 型号、卡数、币种划分可比范围，只收报价有效且预计
+     * 总费用完整的方案。组内按预计总费用升序、同价按方案编号升序稳定排序
+     * （规格第 5 节）；组间按对比列表首次出现顺序。预计总费用为空即缺费、
+     * 待核验或历史报价（ADR 0008、0010），不参与排名，仅在对比列表中展示。
+     */
+    private List<PriceRankingGroup> priceRankings(List<OfferComparisonItem> items) {
+        Map<String, List<OfferComparisonItem>> groups = new LinkedHashMap<>();
+        for (OfferComparisonItem item : items) {
+            CostEstimateResponse cost = item.cost();
+            if (cost == null || cost.estimatedTotalCost() == null || cost.currency() == null) {
+                continue;
+            }
+            String groupKey = item.gpuModelName() + "|" + item.gpuCount() + "|" + cost.currency();
+            groups.computeIfAbsent(groupKey, key -> new ArrayList<>()).add(item);
+        }
+
+        List<PriceRankingGroup> rankings = new ArrayList<>();
+        for (List<OfferComparisonItem> members : groups.values()) {
+            OfferComparisonItem head = members.get(0);
+            List<PriceRankingEntry> entries = members.stream()
+                    .sorted(Comparator.comparing((OfferComparisonItem item) -> item.cost().estimatedTotalCost())
+                            .thenComparing(OfferComparisonItem::offerId))
+                    .map(item -> new PriceRankingEntry(item.offerId(), item.cost().estimatedTotalCost()))
+                    .toList();
+            rankings.add(new PriceRankingGroup(head.gpuModelName(), head.gpuCount(),
+                    head.cost().currency(), entries));
+        }
+        return rankings;
     }
 
     private OfferComparisonItem toComparisonItem(long offerId, OfferComparisonRequest.RequiredConditions conditions,
