@@ -37,6 +37,8 @@ public class OfferQueryService {
 
     private static final String OFFER_ID_MESSAGE = "方案编号必须是正整数";
 
+    private static final String ENTRY_UNAVAILABLE_MESSAGE = "官方租赁入口暂不可用";
+
     private final OfferRepository offerRepository;
 
     private final ReferenceQuoteRepository referenceQuoteRepository;
@@ -111,6 +113,33 @@ public class OfferQueryService {
 
     private BizException offerNotFound() {
         return new BizException(ErrorCode.OFFER_NOT_FOUND, OFFER_NOT_FOUND_MESSAGE);
+    }
+
+    /**
+     * 解析公开官方租赁跳转：返回已确认可用入口保存的第三方地址。
+     *
+     * <p>入口状态与报价状态分别判断（规格 2.3）：报价成为历史报价不影响跳转，
+     * 只有入口本身尚未确认可用或已确认失效时按规格 2.4 返回入口暂不可用。
+     * 本方法只读，不写入任何记录；方案、入口状态与报价记录保持原值。
+     *
+     * @param offerId 方案编号，必须为正整数
+     * @return 第三方平台官方租赁入口地址
+     * @throws BizException 编号非法返回 {@link ErrorCode#INVALID_INPUT}，方案不存在返回
+     *                      {@link ErrorCode#OFFER_NOT_FOUND}，入口不是已确认可用返回
+     *                      {@link ErrorCode#ENTRY_UNAVAILABLE}
+     */
+    @Transactional(readOnly = true)
+    public String resolveRentalEntryUrl(String offerId) {
+        long id = parseOfferId(offerId);
+        Offer offer = offerRepository.findOffer(id).orElseThrow(this::offerNotFound);
+        if (offer.getEntryStatus() != OfferEntryStatus.CONFIRMED_AVAILABLE) {
+            throw new BizException(ErrorCode.ENTRY_UNAVAILABLE, ENTRY_UNAVAILABLE_MESSAGE);
+        }
+        // 入口状态维护保证已确认可用必有地址；此处为防御库内历史脏数据，不再发起跳转。
+        if (offer.getRentalEntryUrl() == null || offer.getRentalEntryUrl().isBlank()) {
+            throw new BizException(ErrorCode.ENTRY_UNAVAILABLE, ENTRY_UNAVAILABLE_MESSAGE);
+        }
+        return offer.getRentalEntryUrl();
     }
 
     private OfferListItem toListItem(Offer offer, Instant now) {

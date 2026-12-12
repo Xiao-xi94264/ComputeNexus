@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.net.URI;
+
 /**
  * 算力租赁方案公开查询接口。
  *
@@ -62,6 +64,26 @@ public class OfferController {
             @RequestParam(required = false) String pageSize) {
         try {
             return ResponseEntity.ok(Result.success(offerQueryService.listOfferQuotes(offerId, page, pageSize)));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 公开官方租赁跳转：用已确认可用的官方租赁入口前往第三方平台（规格第 4 节）。
+     *
+     * <p>成功返回 302，Location 为入口状态维护保存的第三方地址，正文为空；客户端不应自动跟随
+     * 跳转时仍能看到状态码与地址。入口尚未确认可用或已确认失效返回
+     * 409 / {@code ENTRY_UNAVAILABLE}，方案不存在返回 404 / {@code OFFER_NOT_FOUND}。
+     * 跳转是纯读取，方案、入口状态与报价记录保持原值。
+     */
+    @GetMapping("/{offerId}/rental-entry")
+    public ResponseEntity<?> rentalEntry(@PathVariable("offerId") String offerId) {
+        try {
+            String entryUrl = offerQueryService.resolveRentalEntryUrl(offerId);
+            return ResponseEntity.status(HttpStatus.FOUND)
+                    .location(URI.create(entryUrl))
+                    .build();
         } catch (BizException e) {
             return failure(e);
         }
