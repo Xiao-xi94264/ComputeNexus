@@ -219,10 +219,12 @@ public class ComputeApplicationRepository {
     }
 
     /**
-     * 追加预算批准：在仍可追加的状态下把批准金额增加本次差额，状态本身不变。
+     * 变更增额：把批准金额增加本次差额，状态本身不变。
      *
-     * <p>谓词限定为已批准或待费用确认（规格 2.2 允许追加的两个状态），已取消与已结算因此
-     * 不会被补记额度；影响行数为 0 表示申请在等待预算锁期间改变了状态。
+     * <p>谓词限定为已批准或待费用确认（规格 2.2 允许追加预算与方案变更增额的状态），
+     * 已取消与已结算因此不会被补记额度；影响行数为 0 表示申请在等待预算锁期间改变了状态。
+     * 追加预算与方案变更共用本语句：追加预算分支另有待费用确认的准入，方案变更分支的
+     * 状态保护由先行执行的 {@link #updateOfferIfApproved}（谓词仅已批准）承担。
      *
      * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
      */
@@ -236,6 +238,26 @@ public class ComputeApplicationRepository {
                 .addValue("supplementalAmount", supplementalAmount)
                 .addValue("approvedStatus", ComputeApplicationStatus.APPROVED.name())
                 .addValue("pendingExpenseStatus", ComputeApplicationStatus.PENDING_EXPENSE_CONFIRMATION.name()));
+    }
+
+    /**
+     * 方案变更批准：把申请的算力租赁方案切换为变更后的方案（09 票，规格 2.2）。
+     *
+     * <p>谓词限定已批准：方案变更只发生在已批准且尚未租借的申请上；申请在等待处理期间
+     * 被登记费用（转入待费用确认）或被取消时写入 0 行，调用方按状态冲突回滚整个事务。
+     * 申请金额、批准金额与记录时间不在更新列内：批准金额的增减由差额占用单独处理。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int updateOfferIfApproved(long applicationId, long offerId) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET offer_id = :offerId
+                WHERE id = :applicationId AND status = :approvedStatus
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("offerId", offerId)
+                .addValue("approvedStatus", ComputeApplicationStatus.APPROVED.name()));
     }
 
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,

@@ -17,18 +17,35 @@ import java.util.Optional;
 /**
  * 方案和报价快照仓储：初次提交与随后的重提、方案变更各写一版。
  *
- * <p>写入需要取回主键供响应组装，读取按申请编号取现行（修订序号最大）一版，
- * 因此使用显式 SQL。快照各列在写入后不再更新。
+ * <p>写入需要取回主键供响应组装，读取按申请编号取适用快照（未被变更引用或其变更已批准的
+ * 最新一版），因此使用显式 SQL。快照各列在写入后不再更新。
  */
 @Component
 public class ApplicationSnapshotRepository {
 
-    private static final String SELECT_COLUMNS = """
+    /** 适用快照判定：待审批变更关联的快照未生效，被拒绝或取消的快照同样不生效。 */
+    private static final String APPLICABLE_CONDITION = """
+            FROM application_snapshot s
+            LEFT JOIN application_change c ON c.snapshot_id = s.id
+            WHERE s.application_id = :applicationId
+              AND (c.id IS NULL OR c.status = 'APPROVED')
+            """;
+
+    private static final String SELECT_APPLICABLE = """
+            SELECT s.id, s.application_id, s.offer_id, s.platform_name, s.gpu_model_name, s.gpu_count,
+                   s.configuration, s.rental_duration_hours, s.currency, s.billing_mode, s.unit_price,
+                   s.fixed_fee, s.billing_quantity, s.mandatory_fee, s.source_url, s.verified_at,
+                   s.requested_amount, s.revision, s.estimated_total_cost, s.known_cost, s.pending_items,
+                   s.recorded_at
+            """ + APPLICABLE_CONDITION + " ORDER BY s.revision DESC LIMIT 1";
+
+    private static final String SELECT_BY_ID = """
             SELECT id, application_id, offer_id, platform_name, gpu_model_name, gpu_count, configuration,
                    rental_duration_hours, currency, billing_mode, unit_price, fixed_fee, billing_quantity,
                    mandatory_fee, source_url, verified_at, requested_amount, revision,
                    estimated_total_cost, known_cost, pending_items, recorded_at
             FROM application_snapshot
+            WHERE id = :snapshotId
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -60,12 +77,25 @@ public class ApplicationSnapshotRepository {
     }
 
     /**
-     * 取该申请的适用快照：修订序号最大的一版；尚无快照时返回空。
+     * 取该申请的适用快照：未被任何申请变更引用、或其变更已批准的最新一版。
+     *
+     * <p>方案变更在提交时即写入新快照并经 {@code application_change.snapshot_id} 关联，
+     * 但变更未批准前不得顶掉原快照（09 票验收标准 1）；因此不能简单取修订序号最大的一版，
+     * 而要排除仍待审批、已拒绝或已取消的变更所关联的快照。尚无快照时返回空。
      */
-    public Optional<ApplicationSnapshot> findLatestByApplicationId(long applicationId) {
+    public Optional<ApplicationSnapshot> findApplicableByApplicationId(long applicationId) {
         List<ApplicationSnapshot> snapshots = jdbcTemplate.query(
-                SELECT_COLUMNS + " WHERE application_id = :applicationId ORDER BY revision DESC LIMIT 1",
+                SELECT_APPLICABLE,
                 new MapSqlParameterSource("applicationId", applicationId), this::mapSnapshot);
+        return snapshots.stream().findFirst();
+    }
+
+    /**
+     * 按编号读取一版快照，供变更决策按关联读取方案变更的方案和报价快照；编号不存在时返回空。
+     */
+    public Optional<ApplicationSnapshot> findById(long snapshotId) {
+        List<ApplicationSnapshot> snapshots = jdbcTemplate.query(
+                SELECT_BY_ID, new MapSqlParameterSource("snapshotId", snapshotId), this::mapSnapshot);
         return snapshots.stream().findFirst();
     }
 
