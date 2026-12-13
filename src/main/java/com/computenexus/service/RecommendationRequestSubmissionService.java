@@ -17,6 +17,7 @@ import com.computenexus.mapper.OfferRepository;
 import com.computenexus.mapper.RecommendationRequestWriteRepository;
 import com.computenexus.mapper.RecommendationResultRepository;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,7 +29,7 @@ import java.util.List;
 /**
  * 发起选型需求：保存本人条件，并按必须条件与预算筛出本次推荐结果。
  *
- * <p>筛选口径（本票确认，ADR 0012、0010 与比价规格 05 票）：
+ * <p>筛选口径（02 票确认，ADR 0012、0010 与比价规格 05 票）：
  * 一条方案只有同时具备下列全部条件才进入预算内推荐——
  *
  * <ol>
@@ -43,8 +44,10 @@ import java.util.List;
  * 因此含这类条件时保留原条件但给出无匹配方案，不自动放宽、也不把未知当达标。
  *
  * <p>缺少租用时长或预算金额与币种时无法判断预计总费用与预算，按待补充保存，不产生结果；
- * 对应追问与回答由 04 票实现。排序偏好本票不解释，结果按方案编号升序稳定排列（03 票
- * 在同一结果上排序）。
+ * 对应追问与回答由 04 票实现。03 票起排序偏好按用户确认的优先顺序逐项比较
+ * （{@link RecommendationSortPreferences}，发起选型与 04 票补答后的重新筛选共用同一实现）：
+ * 费用偏好只在同币种内比较，同序位按方案编号升序稳定排列；排序不改变上述候选资格，
+ * 并在每行结果上写入排序依据。
  */
 @Service
 public class RecommendationRequestSubmissionService {
@@ -76,17 +79,21 @@ public class RecommendationRequestSubmissionService {
 
     private final ClockProvider clockProvider;
 
+    private final ObjectMapper objectMapper;
+
     public RecommendationRequestSubmissionService(
             RecommendationRequestWriteRepository recommendationRequestWriteRepository,
             RecommendationResultRepository recommendationResultRepository,
             OfferRepository offerRepository,
             CostEstimateService costEstimateService,
-            ClockProvider clockProvider) {
+            ClockProvider clockProvider,
+            ObjectMapper objectMapper) {
         this.recommendationRequestWriteRepository = recommendationRequestWriteRepository;
         this.recommendationResultRepository = recommendationResultRepository;
         this.offerRepository = offerRepository;
         this.costEstimateService = costEstimateService;
         this.clockProvider = clockProvider;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -101,6 +108,8 @@ public class RecommendationRequestSubmissionService {
     public long submit(RecommendationRequestSubmission submission, long accountId) {
         String content = requireContent(submission.getContent());
         RecommendationConditions conditions = RecommendationConditions.parse(submission.getMustSatisfyConditions());
+        RecommendationSortPreferences preferences =
+                RecommendationSortPreferences.parse(submission.getSortPreferences());
         String conditionsJson = jsonWithin(submission.getMustSatisfyConditions(),
                 MAX_CONDITIONS_LENGTH, "必须满足的条件");
         String preferencesJson = jsonWithin(submission.getSortPreferences(),
@@ -124,7 +133,7 @@ public class RecommendationRequestSubmissionService {
             request.setStatus(RecommendationRequestStatus.PENDING_INPUT);
             results = List.of();
         } else {
-            results = screen(input, conditions, recordedAt);
+            results = screen(input, conditions, preferences, recordedAt);
             request.setStatus(results.isEmpty()
                     ? RecommendationRequestStatus.NO_MATCH
                     : RecommendationRequestStatus.MATCHED);
@@ -139,17 +148,20 @@ public class RecommendationRequestSubmissionService {
     }
 
     /**
-     * 按方案编号升序扫描全部方案，保留同时满足价格、费用、入口与必须条件的候选。
+     * 扫描全部方案，保留同时满足价格、费用、入口与必须条件的候选，并按排序偏好排列。
      *
      * <p>费用估算复用 01、02 票的 {@link CostEstimateService}（按卡默认取方案卡数）；
      * 报价状态由该服务按 {@link OfferQueryService#quoteStatus} 的同一时钟判定。
+     * 筛选只决定哪些候选进入结果（02 票口径不变），顺序由
+     * {@link RecommendationSortPreferences} 决定：费用偏好只比较同币种候选，
+     * 同序位按方案编号升序；无偏好时保持方案编号升序。
      */
     private List<RecommendationResult> screen(ValidatedInput input, RecommendationConditions conditions,
-                                              Instant recordedAt) {
+                                              RecommendationSortPreferences preferences, Instant recordedAt) {
         CostEstimateRequest costRequest = new CostEstimateRequest();
         costRequest.setDurationHours(input.rentalDurationHours());
 
-        List<RecommendationResult> results = new ArrayList<>();
+        List<Screened> screened = new ArrayList<>();
         for (Offer offer : offerRepository.findAllWithLatestQuote()) {
             CostEstimateResponse cost = costEstimateService.estimate(offer, costRequest);
             // 显式校验报价状态：历史报价与待核验报价不作为当前决策依据（ADR 0010）。
@@ -168,18 +180,34 @@ public class RecommendationRequestSubmissionService {
             if (!conditions.confirmedSatisfiedBy(offer, cost, input.currency())) {
                 continue;
             }
-            results.add(matchedResult(offer, cost, recordedAt));
+            screened.add(new Screened(offer, cost, new RecommendationSortPreferences.Candidate(
+                    offer.getGpuModelName(), cost.estimatedTotalCost(), cost.currency(), offer.getId())));
+        }
+        screened.sort((left, right) -> preferences.comparator().compare(left.candidate(), right.candidate()));
+
+        // 排序后按顺序写入结果与每行排序依据；筛选只决定候选资格，顺序只由偏好与稳定顺序决定。
+        List<RecommendationResult> results = new ArrayList<>();
+        for (Screened match : screened) {
+            results.add(matchedResult(match.offer(), match.cost(),
+                    preferences.sortBasisFor(match.candidate(), objectMapper), recordedAt));
         }
         return results;
     }
 
-    private RecommendationResult matchedResult(Offer offer, CostEstimateResponse cost, Instant recordedAt) {
+    /** 同一条候选的方案、费用估算与排序键：排序与结果行来自同一份数据。 */
+    private record Screened(Offer offer, CostEstimateResponse cost,
+                            RecommendationSortPreferences.Candidate candidate) {
+    }
+
+    private RecommendationResult matchedResult(Offer offer, CostEstimateResponse cost,
+                                               String sortBasis, Instant recordedAt) {
         RecommendationResult result = new RecommendationResult();
         result.setOfferId(offer.getId());
         result.setQuoteId(offer.getLatestQuote().getId());
         result.setEstimatedTotalCost(cost.estimatedTotalCost());
         result.setCurrency(cost.currency());
         result.setStatus(RecommendationResultStatus.MATCHED);
+        result.setSortBasis(sortBasis);
         result.setRecordedAt(recordedAt);
         return result;
     }

@@ -8,8 +8,9 @@ import java.math.BigDecimal;
  * 选型需求提交请求体：需求内容、可选必须满足的条件与排序偏好、租用时长、预算金额与币种。
  *
  * <p>必须满足的条件与排序偏好按用户提交的 JSON 结构原样保存：条件的语义只读取
- * {@code gpuCount}、{@code maxTotalCost} 与无法核实的显存、配套配置要求；
- * 排序偏好本票不解释，留给 03 票。预算金额与币种必须成对出现；缺失时本票无法给出
+ * {@code gpuCount}、{@code maxTotalCost} 与无法核实的显存、配套配置要求；排序偏好的
+ * 语义由 {@link com.computenexus.service.RecommendationSortPreferences} 解释（03 票起），
+ * 结构本身原样保存并返回。预算金额与币种必须成对出现；缺失时本票无法给出
  * 预算内推荐，按待补充保存。
  */
 public class RecommendationRequestSubmission {

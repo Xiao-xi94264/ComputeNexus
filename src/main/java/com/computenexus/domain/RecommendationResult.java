@@ -7,7 +7,8 @@ import java.time.Instant;
  * 推荐结果（一次筛选产生的候选行）：保存本次使用的方案、报价与费用结果。
  *
  * <p>预计总费用与币种随行保存，报价到期后回查仍能看到本次筛选依据，不必按当前报价重算。
- * 未满足的条件、待确认项、排序依据与假设在本票不写入，留给 03、05 票的解释与备选展示。
+ * 排序依据自 03 票起随行写入（逐项偏好的匹配结果与稳定顺序）；未满足的条件、待确认项
+ * 与假设仍不写入，留给 05 票的解释与备选展示。
  *
  * <p>{@code gpuModelName}、{@code gpuCount}、{@code configuration}、{@code entryStatus} 与
  * {@code rentalEntryUrl} 是读取时联查方案得到的展示字段，不落本表；写入时忽略。
@@ -39,7 +40,7 @@ public class RecommendationResult {
     /** 待确认项，JSON 文本；本票不写入。 */
     private String pendingItems;
 
-    /** 排序依据，JSON 文本；本票不写入。 */
+    /** 排序依据，JSON 文本；03 票起随行写入。 */
     private String sortBasis;
 
     /** 假设，JSON 文本；本票不写入。 */

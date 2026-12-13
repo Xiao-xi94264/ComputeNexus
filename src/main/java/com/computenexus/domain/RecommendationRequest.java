@@ -8,7 +8,9 @@ import java.time.Instant;
 /**
  * 选型需求聚合根（Spring Data JDBC 实体）：保存用户条件及当前过程。
  *
- * <p>必须满足的条件与排序偏好按写入时的 JSON 结构保存与返回，本票不解析其语义。
+ * <p>必须满足的条件与排序偏好按写入时的 JSON 结构保存与返回：条件的语义由
+ * {@code RecommendationConditions} 解释，排序偏好的语义由
+ * {@code RecommendationSortPreferences} 解释（03 票起），本类只负责保存原结构。
  * 记录时间在写入时确定，读取时原样返回。
  */
 public class RecommendationRequest {
