@@ -65,7 +65,7 @@ public class ExpenseSubmissionService {
 
     private final ApplicationViewScope applicationViewScope;
 
-    private final PermissionService permissionService;
+    private final ExpenseRegistrarGuard expenseRegistrarGuard;
 
     private final ExpenseRequestParser expenseRequestParser;
 
@@ -78,7 +78,7 @@ public class ExpenseSubmissionService {
     public ExpenseSubmissionService(ApplicationRequestParser applicationRequestParser,
                                     ComputeApplicationRepository computeApplicationRepository,
                                     ApplicationViewScope applicationViewScope,
-                                    PermissionService permissionService,
+                                    ExpenseRegistrarGuard expenseRegistrarGuard,
                                     ExpenseRequestParser expenseRequestParser,
                                     ExpenseRepository expenseRepository,
                                     ExpenseQueryService expenseQueryService,
@@ -86,7 +86,7 @@ public class ExpenseSubmissionService {
         this.applicationRequestParser = applicationRequestParser;
         this.computeApplicationRepository = computeApplicationRepository;
         this.applicationViewScope = applicationViewScope;
-        this.permissionService = permissionService;
+        this.expenseRegistrarGuard = expenseRegistrarGuard;
         this.expenseRequestParser = expenseRequestParser;
         this.expenseRepository = expenseRepository;
         this.expenseQueryService = expenseQueryService;
@@ -116,7 +116,7 @@ public class ExpenseSubmissionService {
         if (!applicationViewScope.canView(application, accountId)) {
             throw applicationRequestParser.applicationNotFound();
         }
-        if (!isRegistrar(application, accountId)) {
+        if (!expenseRegistrarGuard.isRegistrar(application, accountId)) {
             throw new BizException(ErrorCode.EXPENSE_FORBIDDEN, REGISTRAR_REQUIRED_MESSAGE);
         }
         if (expenseRepository.existsByApplicationId(applicationId)) {
@@ -177,24 +177,6 @@ public class ExpenseSubmissionService {
         Expense saved = expenseRepository.findById(expenseId)
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, EXPENSE_WRITE_FAILED_MESSAGE));
         return expenseQueryService.detailOf(saved);
-    }
-
-    /**
-     * 调用者是否是这笔申请的登记人：申请人本人且成员关系仍有效，或接手该申请的所属团队负责人。
-     *
-     * <p>经办人只在成员关系失效时被改写为负责人（ADR 0004），因此「经办人是负责人」即已接手；
-     * 仍在职成员的申请经办人是成员本人，负责人不能代为登记（规格第 1、2 节）。
-     */
-    private boolean isRegistrar(ComputeApplication application, long accountId) {
-        Long teamId = application.getTeamId();
-        if (application.getApplicantAccountId() != null
-                && application.getApplicantAccountId() == accountId
-                && permissionService.isActiveMember(teamId, accountId)) {
-            return true;
-        }
-        return application.getHandlerAccountId() != null
-                && application.getHandlerAccountId() == accountId
-                && permissionService.isTeamOwner(teamId, accountId);
     }
 
     private BizException expenseExists() {

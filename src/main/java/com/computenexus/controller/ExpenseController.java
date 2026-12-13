@@ -7,9 +7,12 @@ import com.computenexus.domain.Account;
 import com.computenexus.dto.ExpenseConfirmationRequest;
 import com.computenexus.dto.ExpenseConfirmationResponse;
 import com.computenexus.dto.ExpenseDetail;
+import com.computenexus.dto.ExpenseReturnRequest;
 import com.computenexus.dto.ExpenseSubmissionRequest;
 import com.computenexus.service.CurrentAccountService;
 import com.computenexus.service.ExpenseQueryService;
+import com.computenexus.service.ExpenseResubmissionService;
+import com.computenexus.service.ExpenseReturnService;
 import com.computenexus.service.ExpenseSettlementService;
 import com.computenexus.service.ExpenseSubmissionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,6 +23,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -45,14 +49,22 @@ public class ExpenseController {
 
     private final ExpenseSettlementService expenseSettlementService;
 
+    private final ExpenseReturnService expenseReturnService;
+
+    private final ExpenseResubmissionService expenseResubmissionService;
+
     public ExpenseController(CurrentAccountService currentAccountService,
                              ExpenseQueryService expenseQueryService,
                              ExpenseSubmissionService expenseSubmissionService,
-                             ExpenseSettlementService expenseSettlementService) {
+                             ExpenseSettlementService expenseSettlementService,
+                             ExpenseReturnService expenseReturnService,
+                             ExpenseResubmissionService expenseResubmissionService) {
         this.currentAccountService = currentAccountService;
         this.expenseQueryService = expenseQueryService;
         this.expenseSubmissionService = expenseSubmissionService;
         this.expenseSettlementService = expenseSettlementService;
+        this.expenseReturnService = expenseReturnService;
+        this.expenseResubmissionService = expenseResubmissionService;
     }
 
     /**
@@ -106,6 +118,50 @@ public class ExpenseController {
                     ErrorCode.EXPENSE_AUTH_REQUIRED);
             return ResponseEntity.ok(Result.success(
                     expenseSettlementService.confirm(expenseId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 退回费用：200 返回待修改状态与保留的退回原因（规格第 4 节）。
+     *
+     * <p>退回由所属团队负责人办理，复用 {@code ExpenseAccessGuard#requireOwner} 的同一门禁。
+     * 退回只转登记状态并保留原因：算力申请仍待费用确认，两级预算占用、已确认支出与流水保持原值。
+     */
+    @PostMapping("/expenses/{expenseId}/return")
+    public ResponseEntity<Result<ExpenseDetail>> returnExpense(
+            @PathVariable("expenseId") String expenseId,
+            @RequestBody ExpenseReturnRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于读取：未登录时不读取费用登记或退回原因。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.EXPENSE_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    expenseReturnService.returnExpense(expenseId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 退回后重提费用：200 返回原登记编号与待费用确认状态（规格第 4 节）。
+     *
+     * <p>重提人是原申请人或接手该申请的负责人，与提交入口同一登记人口径；明细与凭证整体替换，
+     * 退回原因保留。失败整体不写入，登记保持待修改。
+     */
+    @PutMapping("/expenses/{expenseId}/resubmission")
+    public ResponseEntity<Result<ExpenseDetail>> resubmitExpense(
+            @PathVariable("expenseId") String expenseId,
+            @RequestBody ExpenseSubmissionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于读取：未登录时不读取费用登记或入参以外的状态。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.EXPENSE_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    expenseResubmissionService.resubmit(expenseId, request, account.getId())));
         } catch (BizException e) {
             return failure(e);
         }

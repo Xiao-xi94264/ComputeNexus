@@ -49,13 +49,28 @@ public class ExpenseAccessGuard {
      */
     @Transactional(readOnly = true)
     public Expense requireOwner(long expenseId, long accountId) {
+        Expense expense = requireVisible(expenseId, accountId);
+        if (!permissionService.isTeamOwner(expense.getTeamId(), accountId)) {
+            throw new BizException(ErrorCode.EXPENSE_FORBIDDEN, TEAM_OWNER_REQUIRED_MESSAGE);
+        }
+        return expense;
+    }
+
+    /**
+     * 只判定查看范围，不做负责人校验，供退回后重提入口使用：重提要求的是登记人
+     * （申请人本人或接手的负责人，见 {@link ExpenseRegistrarGuard}），而不是所属团队负责人。
+     *
+     * @param expenseId 费用登记编号
+     * @param accountId 当前登录账号编号，只来自会话
+     * @return 可见的费用登记，供重提入口在同一流程内继续校验登记人与状态
+     * @throws BizException 费用登记不存在或超出查看范围返回 {@link ErrorCode#EXPENSE_NOT_FOUND}
+     */
+    @Transactional(readOnly = true)
+    public Expense requireVisible(long expenseId, long accountId) {
         Expense expense = expenseRepository.findById(expenseId)
                 .orElseThrow(this::expenseNotFound);
         if (!applicationViewScope.canView(expense.getTeamId(), expense.getApplicantAccountId(), accountId)) {
             throw expenseNotFound();
-        }
-        if (!permissionService.isTeamOwner(expense.getTeamId(), accountId)) {
-            throw new BizException(ErrorCode.EXPENSE_FORBIDDEN, TEAM_OWNER_REQUIRED_MESSAGE);
         }
         return expense;
     }
