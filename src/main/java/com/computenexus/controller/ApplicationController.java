@@ -34,11 +34,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 算力申请接口：提交、查询、重提与决策。
+ * 算力申请接口：提交、查询、重提、决策与取消。
  *
  * <p>身份只取服务端会话：未登录或会话无效返回 401 / {@code AUTH_REQUIRED}。
  * 提交以当前登录账号为申请人；重提与未批准取消只允许原申请人用原编号办理待修改或
- * 待审批的申请；
+ * 待审批的申请，已批准取消由所属团队负责人确认未租借后办理；
  * 查看范围由所属团队身份决定：负责人看所属团队，有效成员只看本人，没有团队身份返回
  * 403 / {@code FORBIDDEN}。
  */
@@ -164,9 +164,10 @@ public class ApplicationController {
     }
 
     /**
-     * 算力申请取消：原申请人取消本人待审批或待修改的申请，200 返回已取消的申请、
-     * 取消记录与释放金额（规格第 4 节）。未批准申请原先没有占用，释放金额为零；
-     * 失败不改变状态、预算或记录。
+     * 算力申请取消：原申请人取消本人待审批或待修改的申请，或所属团队负责人确认未租借后
+     * 取消已批准申请，200 返回已取消的申请、取消记录与释放金额（规格第 4 节）。
+     * 未批准申请原先没有占用，释放金额为零；已批准申请同额释放两级占用。
+     * 已发生租借返回 409 {@code RENTAL_ALREADY_OCCURRED}，失败不改变状态、预算或记录。
      */
     @PostMapping("/applications/{applicationId}/cancellation")
     public ResponseEntity<Result<ApplicationCancellationResponse>> cancelApplication(

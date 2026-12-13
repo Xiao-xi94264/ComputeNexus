@@ -293,7 +293,7 @@ class ApplicationCancellationTest {
                 login(MEMBER_A1_USERNAME)), 409, "INVALID_TRANSITION");
         assertThat(statusOf(rejectedId)).isEqualTo("REJECTED");
 
-        // 已批准不属本票分支：保持 409，且不得释放任何占用（获批取消留给 7-8）。
+        // 已批准对原申请人不开放取消（7-8 起改由所属团队负责人办理）：仍为 409，且不释放占用。
         long approvedId = submitPendingApplication();
         assertThat(post(decisionPath(approvedId), decisionBody("APPROVE", null),
                 login(OWNER_A_USERNAME)).statusCode()).isEqualTo(200);
