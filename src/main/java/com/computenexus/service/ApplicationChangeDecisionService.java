@@ -43,14 +43,15 @@ import java.util.UUID;
  * <p>权限沿用规格第 1、4 节：批准与拒绝由所属团队负责人办理；取消由提交人本人或接手的
  * 负责人发起（申请人或当前经办人，负责人本身亦可）。
  *
- * <p>批准分支（ADR 0016–0017）：按审批时的最新两级余额先校验团队可用预算、再校验项目
- * 剩余额度，只对追加差额增加批准金额与两级占用——原占用与首次批准的流水保持不变。
- * 团队预算行先于项目预算行锁定，与 05、6-5 的加锁顺序一致，竞争同一额度的追加审批在此排队。
- * 通过后在同一事务内流转变更状态、增加批准金额与两级占用、写审批记录，并以同一操作编号
- * 写两条 {@code OCCUPY} 流水。申请状态保持不变：待费用确认的申请在追加批准后仍待费用确认。
+ * <p>批准分支按变更类型分派。追加预算（ADR 0016–0017）：按审批时的最新两级余额先校验团队
+ * 可用预算、再校验项目剩余额度，只对追加差额增加批准金额与两级占用——原占用与首次批准的
+ * 流水保持不变。方案变更（规格 2.2、ADR 0019）：同一事务切换适用快照，需增额时按差额校验
+ * 两级余额并占用，降价时原占用保留至取消或结算。两者团队预算行都先于项目预算行锁定，
+ * 与 05、6-5 的加锁顺序一致，竞争同一额度的审批在此排队。通过后在同一事务内流转变更状态、
+ * 写审批记录；需要增额的变更再以同一操作编号写两条 {@code OCCUPY} 流水。申请状态保持不变。
  *
- * <p>拒绝与取消只流转变更状态并写一条审批记录：原批准额度、两级占用、预算流水与申请状态
- * 都保持原值（规格 2.2）。
+ * <p>拒绝与取消只流转变更状态并写一条审批记录：原批准额度、原适用快照、两级占用、
+ * 预算流水与申请状态都保持原值（规格 2.2）。
  */
 @Service
 public class ApplicationChangeDecisionService {
@@ -70,6 +71,8 @@ public class ApplicationChangeDecisionService {
     private static final String PROJECT_BUDGET_INSUFFICIENT_MESSAGE = "项目剩余额度不足";
 
     private static final String SUPPLEMENTAL_AMOUNT_MISSING_MESSAGE = "申请变更缺少追加金额";
+
+    private static final String OFFER_CHANGE_SNAPSHOT_MISSING_MESSAGE = "方案变更缺少关联的方案和报价快照";
 
     private static final String REASON_TOO_LONG_MESSAGE = "原因过长";
 
@@ -170,7 +173,8 @@ public class ApplicationChangeDecisionService {
     }
 
     /**
-     * 批准分支：按最新两级余额校验追加差额，只占用差额并累加批准金额（规格 2.2、ADR 0016–0017）。
+     * 批准分支：按变更类型分派。追加预算按最新两级余额校验追加差额，只占用差额并累加批准金额
+     * （规格 2.2、ADR 0016–0017）；方案变更在同一事务切换适用快照，需要增额时按差额校验并占用。
      *
      * <p>团队预算先锁定并校验，项目预算随后；两项通过后才写入任何变更。任一额度不足、
      * 变更或申请状态在并发中改变、写入失败都抛出异常，整个事务回滚：变更仍待审批，
@@ -178,13 +182,22 @@ public class ApplicationChangeDecisionService {
      */
     private ApplicationChangeDecisionResponse approve(ComputeApplication application, ApplicationChange change,
                                                       long accountId, String reason) {
+        return switch (change.getChangeType()) {
+            case SUPPLEMENTAL_BUDGET -> approveSupplemental(application, change, accountId, reason);
+            case OFFER_CHANGE -> approveOfferChange(application, change, accountId, reason);
+        };
+    }
+
+    /**
+     * 追加预算批准：按最新两级余额校验追加差额，只对差额增加批准金额与两级占用，申请状态不变。
+     */
+    private ApplicationChangeDecisionResponse approveSupplemental(ComputeApplication application,
+                                                                  ApplicationChange change,
+                                                                  long accountId, String reason) {
         // 申请仍须处于可追加状态：等待预算锁期间被取消或结算时不再追加额度。
         applicationChangeAccessService.requireSupplementable(application);
 
-        BigDecimal supplementalAmount = change.getSupplementalAmount();
-        if (supplementalAmount == null || supplementalAmount.signum() <= 0) {
-            throw new BizException(ErrorCode.INTERNAL_ERROR, SUPPLEMENTAL_AMOUNT_MISSING_MESSAGE);
-        }
+        BigDecimal supplementalAmount = requireSupplementalAmount(change);
 
         // 最新余额：锁定团队预算行，竞争同一团队额度的批准、追加与取消在此排队。
         TeamBudget teamBudget = budgetOccupationRepository.lockTeamBudget(application.getTeamId())
@@ -236,6 +249,119 @@ public class ApplicationChangeDecisionService {
     }
 
     /**
+     * 方案变更批准：同一事务内切换适用快照，需要增额时按差额校验最新两级余额并占用
+     * （09 票，规格 2.2「变更批准后更新适用快照。若还需增加额度，在批准变更时同时校验两项额度
+     * 并占用差额」、ADR 0019）。
+     *
+     * <p>差额 = 变更快照的预计总费用 − 现行批准金额（含已批追加）。预计总费用不高于批准金额
+     * 或费用数据不全（预计总费用为空）时不占用差额：原批准额度与原占用保留至取消或结算
+     * （经需求方确认口径，类推规格 2.1 末句）。差额为正时按追加预算同形的锁定与校验顺序执行：
+     * 团队可用预算先于项目剩余额度（ADR 0016–0017）。批准后待审批名额释放，新快照随变更
+     * 已批准而成为适用快照，申请的方案编号同步切换；原快照保留供回查（ADR 0018）。
+     */
+    private ApplicationChangeDecisionResponse approveOfferChange(ComputeApplication application,
+                                                                 ApplicationChange change,
+                                                                 long accountId, String reason) {
+        // 申请仍须已批准且尚未租借：等待处理期间被登记费用或取消时不再切换方案。
+        applicationChangeAccessService.requireOfferChangeable(application);
+
+        ApplicationSnapshot snapshot = requireChangeSnapshot(change);
+
+        // 差额按变更快照的预计总费用与现行批准金额之差；不增额时跳过预算锁定与校验。
+        BigDecimal difference = BigDecimal.ZERO;
+        if (snapshot.getEstimatedTotalCost() != null) {
+            difference = snapshot.getEstimatedTotalCost().subtract(application.getApprovedAmount());
+            if (difference.signum() < 0) {
+                difference = BigDecimal.ZERO;
+            }
+        }
+
+        TeamBudget teamBudget = null;
+        ProjectBudget projectBudget = null;
+        if (difference.signum() > 0) {
+            // 最新余额：锁定顺序与首次批准、追加一致——团队先于项目（ADR 0016–0017）。
+            teamBudget = budgetOccupationRepository.lockTeamBudget(application.getTeamId())
+                    .orElseThrow(() -> insufficientBudget(TEAM_BUDGET_INSUFFICIENT_MESSAGE));
+            if (teamBudget.availableBudget().compareTo(difference) < 0) {
+                throw insufficientBudget(TEAM_BUDGET_INSUFFICIENT_MESSAGE);
+            }
+            projectBudget = budgetOccupationRepository
+                    .lockProjectBudget(application.getTeamId(), application.getProjectId())
+                    .orElseThrow(() -> insufficientBudget(PROJECT_BUDGET_INSUFFICIENT_MESSAGE));
+            if (projectBudget.remainingLimit().compareTo(difference) < 0) {
+                throw insufficientBudget(PROJECT_BUDGET_INSUFFICIENT_MESSAGE);
+            }
+        }
+
+        // 状态谓词：重复或并发处理时 0 行，整个事务回滚，不重复占用、不重复切换方案。
+        if (applicationChangeRepository.decideIfPending(change.getId(), ApplicationChangeStatus.APPROVED) == 0) {
+            throw transitionNotAllowed();
+        }
+        // 同一事务切换适用快照：申请方案编号随变更后的方案切换，等待期间离开已批准时 0 行。
+        if (computeApplicationRepository.updateOfferIfApproved(application.getId(), snapshot.getOfferId()) == 0) {
+            throw new BizException(ErrorCode.APPLICATION_INVALID_TRANSITION,
+                    APPLICATION_TRANSITION_NOT_ALLOWED_MESSAGE);
+        }
+
+        Instant now = clockProvider.now();
+        BigDecimal approvedAmount = null;
+        if (difference.signum() > 0) {
+            approvedAmount = difference;
+            // 只对差额增加批准金额；状态已由先行执行的 updateOfferIfApproved 谓词（仅已批准）保护。
+            if (computeApplicationRepository.increaseApprovedAmount(application.getId(), difference) == 0) {
+                throw new BizException(ErrorCode.APPLICATION_INVALID_TRANSITION,
+                        APPLICATION_TRANSITION_NOT_ALLOWED_MESSAGE);
+            }
+
+            BigDecimal teamOccupiedBefore = teamBudget.getOccupiedBudget();
+            BigDecimal projectOccupiedBefore = projectBudget.getOccupiedBudget();
+            if (budgetOccupationRepository.increaseTeamOccupied(teamBudget.getId(), difference) == 0
+                    || budgetOccupationRepository.increaseProjectOccupied(projectBudget.getId(), difference) == 0) {
+                throw new BizException(ErrorCode.INTERNAL_ERROR, OCCUPATION_WRITE_FAILED_MESSAGE);
+            }
+
+            String operationNumber = UUID.randomUUID().toString();
+            ApplicationApprovalRecord record = newRecord(application, change, ApplicationDecisionAction.APPROVE,
+                    accountId, difference, reason, operationNumber, now);
+            record.setId(applicationApprovalRecordRepository.insert(record));
+
+            // 同一次增额的两级流水共用操作编号，预算对象分别为团队与项目，变动前后只差本次差额。
+            budgetTransactionRepository.insert(new BudgetTransaction(operationNumber, application.getTeamId(),
+                    application.getProjectId(), application.getId(), BudgetObject.TEAM, BudgetChangeType.OCCUPY,
+                    teamOccupiedBefore, teamOccupiedBefore.add(difference), now));
+            budgetTransactionRepository.insert(new BudgetTransaction(operationNumber, application.getTeamId(),
+                    application.getProjectId(), application.getId(), BudgetObject.PROJECT, BudgetChangeType.OCCUPY,
+                    projectOccupiedBefore, projectOccupiedBefore.add(difference), now));
+            return response(application.getId(), change.getId(), record, difference);
+        }
+
+        // 降价或费用不全的变更：只切换适用快照并记审批记录，批准额度与两级占用保持原值。
+        ApplicationApprovalRecord record = newRecord(application, change, ApplicationDecisionAction.APPROVE,
+                accountId, null, reason, UUID.randomUUID().toString(), now);
+        record.setId(applicationApprovalRecordRepository.insert(record));
+        return response(application.getId(), change.getId(), record, null);
+    }
+
+    /**
+     * 读取方案变更关联的方案和报价快照：提交变更时已写入并关联；缺失属脏数据，按内部错误拒绝。
+     */
+    private ApplicationSnapshot requireChangeSnapshot(ApplicationChange change) {
+        if (change.getSnapshotId() == null) {
+            throw new BizException(ErrorCode.INTERNAL_ERROR, OFFER_CHANGE_SNAPSHOT_MISSING_MESSAGE);
+        }
+        return applicationSnapshotRepository.findById(change.getSnapshotId())
+                .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, OFFER_CHANGE_SNAPSHOT_MISSING_MESSAGE));
+    }
+
+    private BigDecimal requireSupplementalAmount(ApplicationChange change) {
+        BigDecimal supplementalAmount = change.getSupplementalAmount();
+        if (supplementalAmount == null || supplementalAmount.signum() <= 0) {
+            throw new BizException(ErrorCode.INTERNAL_ERROR, SUPPLEMENTAL_AMOUNT_MISSING_MESSAGE);
+        }
+        return supplementalAmount;
+    }
+
+    /**
      * 拒绝与取消分支：只流转变更状态并写一条审批记录，申请状态、批准额度与两级占用不变（规格 2.2）。
      */
     private ApplicationChangeDecisionResponse recordDecision(ComputeApplication application, ApplicationChange change,
@@ -264,7 +390,7 @@ public class ApplicationChangeDecisionService {
     }
 
     /**
-     * 组装一条变更审批记录：关联本次变更，批准金额只在批准时有值（记本次追加差额），
+     * 组装一条变更审批记录：关联本次变更，批准金额只在批准且有增额时有值（记本次差额），
      * 负责人自审按审批人是否处理本人申请确定。
      */
     private ApplicationApprovalRecord newRecord(ComputeApplication application, ApplicationChange change,
@@ -295,7 +421,7 @@ public class ApplicationChangeDecisionService {
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, "申请流转后读取失败"));
         ApplicationChange handledChange = applicationChangeRepository.findById(changeId)
                 .orElseThrow(requestParser::changeNotFound);
-        ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
+        ApplicationSnapshot snapshot = applicationSnapshotRepository.findApplicableByApplicationId(applicationId)
                 .orElse(null);
         ApplicationDetail detail = ApplicationDetail.from(handled, snapshot,
                 applicationApprovalRecordRepository.findByApplicationId(applicationId),

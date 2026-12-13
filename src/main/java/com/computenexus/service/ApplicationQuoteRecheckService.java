@@ -19,7 +19,8 @@ import java.math.BigDecimal;
  * 批准前的报价核对：办理批准时，申请所依据的报价已到期、最新报价换了币种，或最新完整预计总费用
  * 超过申请金额时，返回更新报价和申请金额的提示，申请保持待审批（规格 2.1、第 6 节场景 3）。
  *
- * <p>到期判定用<b>原报价保存的到期时间</b>：按适用快照（修订序号最大的一版）的方案编号与核验时间
+ * <p>到期判定用<b>原报价保存的到期时间</b>：按适用快照（未被变更引用或其变更已批准的最新一版）
+ * 的方案编号与核验时间
  * 回到 {@code reference_quote} 取出当时那笔报价，复用 {@link OfferQueryService#quoteStatus} 的
  * 有效／历史口径与 {@link com.computenexus.common.ClockProvider} 的当前时间。不按当前的平台有效期
  * 从核验时间重算——平台有效期调整只用于随后登记的报价，旧报价的到期时间在登记时一次算定
@@ -76,7 +77,7 @@ public class ApplicationQuoteRecheckService {
      *                      或最新完整预计总费用超过申请金额时返回 {@link ErrorCode#QUOTE_UPDATE_REQUIRED}
      */
     public void requireQuoteUpToDate(ComputeApplication application) {
-        ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(application.getId())
+        ApplicationSnapshot snapshot = applicationSnapshotRepository.findApplicableByApplicationId(application.getId())
                 .orElseThrow(() -> quoteUpdateRequired(SNAPSHOT_MISSING_MESSAGE));
 
         // 原报价按「方案 + 核验时间」定位：同一方案同一核验时间只有一份报价（规格第 3 节）。

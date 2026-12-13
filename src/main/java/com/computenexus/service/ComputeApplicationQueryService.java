@@ -139,7 +139,7 @@ public class ComputeApplicationQueryService {
         if (!applicationViewScope.canView(application, accountId)) {
             throw requestParser.applicationNotFound();
         }
-        ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
+        ApplicationSnapshot snapshot = applicationSnapshotRepository.findApplicableByApplicationId(applicationId)
                 .orElse(null);
         return ApplicationDetail.from(application, snapshot,
                 applicationApprovalRecordRepository.findByApplicationId(applicationId),
