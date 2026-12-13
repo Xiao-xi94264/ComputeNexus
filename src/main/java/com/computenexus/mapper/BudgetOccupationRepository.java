@@ -116,4 +116,37 @@ public class BudgetOccupationRepository {
                 .addValue("id", projectBudgetId)
                 .addValue("amount", amount));
     }
+
+    /**
+     * 同额减少团队已占用预算：取消已批准申请时释放该申请仍占用的额度。
+     *
+     * <p>加锁顺序与占用一致，先由调用方锁定团队预算再执行本语句。占用不足时语句仍会写入，
+     * 因此调用方须在写入前用锁定读取的余额确认不低于释放金额。
+     *
+     * @return 实际写入行数；调用方在行数为 0 时按失败处理
+     */
+    public int decreaseTeamOccupied(long teamBudgetId, BigDecimal amount) {
+        return jdbcTemplate.update("""
+                UPDATE team_budget
+                SET occupied_budget = occupied_budget - :amount
+                WHERE id = :id AND occupied_budget >= :amount
+                """, new MapSqlParameterSource()
+                .addValue("id", teamBudgetId)
+                .addValue("amount", amount));
+    }
+
+    /**
+     * 同额减少项目已占用预算：与团队释放同事务、同操作编号。
+     *
+     * @return 实际写入行数；调用方在行数为 0 时按失败处理
+     */
+    public int decreaseProjectOccupied(long projectBudgetId, BigDecimal amount) {
+        return jdbcTemplate.update("""
+                UPDATE project_budget
+                SET occupied_budget = occupied_budget - :amount
+                WHERE id = :id AND occupied_budget >= :amount
+                """, new MapSqlParameterSource()
+                .addValue("id", projectBudgetId)
+                .addValue("amount", amount));
+    }
 }
