@@ -85,6 +85,43 @@ public class ComputeApplicationRepository {
     }
 
     /**
+     * 按团队与申请人取该成员的全部申请，用于成员离队时逐笔处理在途申请。
+     *
+     * <p>不按状态过滤：调用方按每笔申请的实际状态分派取消、接手或保持原样，
+     * 避免两次查询之间状态变化导致漏处理。成员在单个团队的申请数量没有固定上限，
+     * 这里不设分页——离队处理必须覆盖全部在途记录。
+     */
+    public List<ComputeApplication> findByTeamIdAndApplicantAccountId(long teamId, long applicantAccountId) {
+        return jdbcTemplate.query(SELECT_WITH_DISPLAY_COLUMNS
+                        + " WHERE a.team_id = :teamId AND a.applicant_account_id = :applicantAccountId"
+                        + " ORDER BY a.id",
+                new MapSqlParameterSource()
+                        .addValue("teamId", teamId)
+                        .addValue("applicantAccountId", applicantAccountId), this::mapApplication);
+    }
+
+    /**
+     * 离队接手：把已批准或待费用确认申请的操作人改为所属团队负责人，原申请人列不动。
+     *
+     * <p>条件更新同时限定申请人、经办目标状态集合，使并发取消、结算或重复离队处理时
+     * 影响 0 行，调用方据此重新判定该申请的实际状态，不会把已取消的申请改成待接手。
+     *
+     * @return 实际写入的行数；为 0 时调用方应重新读取该申请再判定
+     */
+    public int updateHandlerForDeparture(long applicationId, long applicantAccountId, long handlerAccountId) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET handler_account_id = :handlerAccountId
+                WHERE id = :applicationId
+                  AND applicant_account_id = :applicantAccountId
+                  AND status IN ('APPROVED', 'PENDING_EXPENSE_CONFIRMATION')
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("applicantAccountId", applicantAccountId)
+                .addValue("handlerAccountId", handlerAccountId));
+    }
+
+    /**
      * 写入一笔新申请并取回编号。状态、币种与记录时间由调用者按提交口径确定，不设默认值。
      *
      * @return 申请主键

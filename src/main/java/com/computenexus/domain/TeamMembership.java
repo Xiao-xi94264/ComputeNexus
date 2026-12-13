@@ -1,6 +1,7 @@
 package com.computenexus.domain;
 
 import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.Transient;
 
 /**
  * 团队成员关系（Spring Data JDBC 实体）。
@@ -17,6 +18,10 @@ public class TeamMembership {
     private Long accountId;
 
     private TeamMembershipStatus status;
+
+    /** 展示用：账号用户名，成员列表查询时联表取得，不是本表的列。 */
+    @Transient
+    private String username;
 
     public TeamMembership() {
     }
@@ -64,5 +69,13 @@ public class TeamMembership {
 
     public void setStatus(TeamMembershipStatus status) {
         this.status = status;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
+    public void setUsername(String username) {
+        this.username = username;
     }
 }
