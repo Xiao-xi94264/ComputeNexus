@@ -29,16 +29,16 @@ public class ApplicationApprovalRecord {
     /** 操作：审批动作取值。 */
     private ApplicationDecisionAction action;
 
-    /** 审批人：执行本次动作的所属团队负责人。 */
+    /** 操作人：执行本次动作的账号。审批动作是所属团队负责人，取消是原申请人。 */
     private Long approverAccountId;
 
-    /** 负责人自审：审批人是否处理本人提交的申请。 */
+    /** 负责人自审：审批人是否以负责人身份处理本人提交的申请；取消动作恒为否。 */
     private boolean ownerSelfReview;
 
     /** 批准金额：只在批准动作有值。 */
     private BigDecimal approvedAmount;
 
-    /** 原因：拒绝与退回必须记录；其他动作由对应票决定口径。 */
+    /** 原因：拒绝、退回与取消必须记录；批准由对应票决定口径。 */
     private String reason;
 
     /** 记录时间。 */
