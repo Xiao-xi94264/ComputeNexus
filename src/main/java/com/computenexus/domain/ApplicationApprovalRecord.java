@@ -10,7 +10,7 @@ import java.time.Instant;
  *
  * <p>字段沿用规格第 3 节：编号、算力申请、申请变更、操作编号、操作、审批人、负责人自审、
  * 批准金额、原因、记录时间。操作编号全局唯一（UUID，本票自定口径，经需求方确认），
- * 批准金额只在批准动作有值；申请变更关联列随 04 票接线，本票恒为空。
+ * 批准金额只在批准动作有值；申请变更关联列随 04 票建表，本票起由追加预算审批写入。
  */
 public class ApplicationApprovalRecord {
 
@@ -20,7 +20,7 @@ public class ApplicationApprovalRecord {
     /** 所属算力申请。 */
     private Long applicationId;
 
-    /** 关联的申请变更；本票的申请审批恒为空，申请变更审批由 04 票填入。 */
+    /** 关联的申请变更：申请本身的审批为空，追加预算审批记所属变更编号。 */
     private Long applicationChangeId;
 
     /** 操作编号：本次审批动作的唯一标识。 */

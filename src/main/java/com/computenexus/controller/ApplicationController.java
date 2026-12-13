@@ -6,6 +6,10 @@ import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.ApplicationCancellationRequest;
 import com.computenexus.dto.ApplicationCancellationResponse;
+import com.computenexus.dto.ApplicationChangeDecisionRequest;
+import com.computenexus.dto.ApplicationChangeDecisionResponse;
+import com.computenexus.dto.ApplicationChangeRequest;
+import com.computenexus.dto.ApplicationChangeView;
 import com.computenexus.dto.ApplicationDecisionRequest;
 import com.computenexus.dto.ApplicationDecisionResponse;
 import com.computenexus.dto.ApplicationDetail;
@@ -14,6 +18,8 @@ import com.computenexus.dto.ApplicationResubmissionRequest;
 import com.computenexus.dto.ApplicationSubmissionRequest;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.service.ApplicationCancellationService;
+import com.computenexus.service.ApplicationChangeDecisionService;
+import com.computenexus.service.ApplicationChangeService;
 import com.computenexus.service.ApplicationDecisionService;
 import com.computenexus.service.ApplicationResubmissionService;
 import com.computenexus.service.ApplicationSubmissionService;
@@ -34,13 +40,16 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 算力申请接口：提交、查询、重提、决策与取消。
+ * 算力申请接口：提交、查询、重提、决策、取消与申请变更。
  *
  * <p>身份只取服务端会话：未登录或会话无效返回 401 / {@code AUTH_REQUIRED}。
  * 提交以当前登录账号为申请人；重提与未批准取消只允许原申请人用原编号办理待修改或
  * 待审批的申请，已批准取消由所属团队负责人确认未租借后办理；
  * 查看范围由所属团队身份决定：负责人看所属团队，有效成员只看本人，没有团队身份返回
  * 403 / {@code FORBIDDEN}。
+ *
+ * <p>申请变更（方案变更与追加预算审批共用）：提交限申请人或当前经办人，处理限所属团队
+ * 负责人，取消另允许提交人本人；一次申请至多一项待审批变更。本票接线追加预算分支。
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -58,18 +67,26 @@ public class ApplicationController {
 
     private final ApplicationCancellationService applicationCancellationService;
 
+    private final ApplicationChangeService applicationChangeService;
+
+    private final ApplicationChangeDecisionService applicationChangeDecisionService;
+
     public ApplicationController(CurrentAccountService currentAccountService,
                                  ApplicationSubmissionService applicationSubmissionService,
                                  ApplicationResubmissionService applicationResubmissionService,
                                  ComputeApplicationQueryService computeApplicationQueryService,
                                  ApplicationDecisionService applicationDecisionService,
-                                 ApplicationCancellationService applicationCancellationService) {
+                                 ApplicationCancellationService applicationCancellationService,
+                                 ApplicationChangeService applicationChangeService,
+                                 ApplicationChangeDecisionService applicationChangeDecisionService) {
         this.currentAccountService = currentAccountService;
         this.applicationSubmissionService = applicationSubmissionService;
         this.applicationResubmissionService = applicationResubmissionService;
         this.computeApplicationQueryService = computeApplicationQueryService;
         this.applicationDecisionService = applicationDecisionService;
         this.applicationCancellationService = applicationCancellationService;
+        this.applicationChangeService = applicationChangeService;
+        this.applicationChangeDecisionService = applicationChangeDecisionService;
     }
 
     /**
@@ -180,6 +197,49 @@ public class ApplicationController {
                     ErrorCode.APPLICATION_AUTH_REQUIRED);
             return ResponseEntity.ok(Result.success(
                     applicationCancellationService.cancel(applicationId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 申请变更提交：已批准或待费用确认的申请按追加预算提出一项待审批变更，
+     * 201 返回变更编号与待审批状态（规格第 4 节）。同一申请已有待审批变更返回
+     * 409 {@code CHANGE_PENDING}，失败不落库。
+     */
+    @PostMapping("/applications/{applicationId}/changes")
+    public ResponseEntity<Result<ApplicationChangeView>> submitApplicationChange(
+            @PathVariable("applicationId") String applicationId,
+            @RequestBody ApplicationChangeRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何申请或已有变更。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            return ResponseEntity.status(HttpStatus.CREATED).body(Result.success(
+                    applicationChangeService.submit(applicationId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 申请变更决策：批准、拒绝或取消一项待审批变更，200 返回处理后的变更状态、批准额度与
+     * 适用快照（规格第 4 节）。批准只对追加差额增加批准金额与两级占用；拒绝与取消保持
+     * 原批准额度、原占用与原申请状态，失败不改变任何记录。
+     */
+    @PostMapping("/applications/{applicationId}/changes/{changeId}/decisions")
+    public ResponseEntity<Result<ApplicationChangeDecisionResponse>> decideApplicationChange(
+            @PathVariable("applicationId") String applicationId,
+            @PathVariable("changeId") String changeId,
+            @RequestBody ApplicationChangeDecisionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何申请或变更。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(applicationChangeDecisionService.decide(
+                    applicationId, changeId, request, account.getId())));
         } catch (BizException e) {
             return failure(e);
         }

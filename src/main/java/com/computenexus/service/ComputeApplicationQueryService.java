@@ -10,6 +10,7 @@ import com.computenexus.dto.ApplicationListItem;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.mapper.ApplicationApprovalRecordRepository;
+import com.computenexus.mapper.ApplicationChangeRepository;
 import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.ComputeApplicationRepository;
 import com.computenexus.mapper.TeamRepository;
@@ -45,6 +46,8 @@ public class ComputeApplicationQueryService {
 
     private final ApplicationApprovalRecordRepository applicationApprovalRecordRepository;
 
+    private final ApplicationChangeRepository applicationChangeRepository;
+
     private final TeamRepository teamRepository;
 
     private final PermissionService permissionService;
@@ -56,6 +59,7 @@ public class ComputeApplicationQueryService {
     public ComputeApplicationQueryService(ComputeApplicationRepository computeApplicationRepository,
                                           ApplicationSnapshotRepository applicationSnapshotRepository,
                                           ApplicationApprovalRecordRepository applicationApprovalRecordRepository,
+                                          ApplicationChangeRepository applicationChangeRepository,
                                           TeamRepository teamRepository,
                                           PermissionService permissionService,
                                           ApplicationViewScope applicationViewScope,
@@ -63,6 +67,7 @@ public class ComputeApplicationQueryService {
         this.computeApplicationRepository = computeApplicationRepository;
         this.applicationSnapshotRepository = applicationSnapshotRepository;
         this.applicationApprovalRecordRepository = applicationApprovalRecordRepository;
+        this.applicationChangeRepository = applicationChangeRepository;
         this.teamRepository = teamRepository;
         this.permissionService = permissionService;
         this.applicationViewScope = applicationViewScope;
@@ -137,7 +142,8 @@ public class ComputeApplicationQueryService {
         ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
                 .orElse(null);
         return ApplicationDetail.from(application, snapshot,
-                applicationApprovalRecordRepository.findByApplicationId(applicationId));
+                applicationApprovalRecordRepository.findByApplicationId(applicationId),
+                applicationChangeRepository.findByApplicationId(applicationId));
     }
 
     private ApplicationListItem toListItem(ComputeApplication application) {
