@@ -263,28 +263,62 @@ class ExpenseReturnAndResubmissionTest {
     void handlerOwnerResubmitsDepartedMembersReturnedExpense() throws Exception {
         long applicationId = approvedApplication();
         long expenseId = submittedExpense(applicationId);
-        assertThat(returnExpense(expenseId, RETURN_REASON).statusCode()).isEqualTo(200);
+        String ownerSession = accounts.login(OWNER_A_USERNAME);
+        String memberSession = accounts.login(MEMBER_A1_USERNAME);
+        String otherOwnerSession = accounts.login(OWNER_B_USERNAME);
+        String teamPath = "/api/v1/teams/" + teamAId;
+        String applicationPath = "/api/v1/applications/" + applicationId;
+        String expensePath = applicationPath + "/expense";
+        String resubmissionPath = resubmissionPath(expenseId);
+        String body = expenseBody(List.of(item(COMPUTE_ITEM_NAME, RESUBMITTED_COMPUTE_AMOUNT),
+                item(STORAGE_ITEM_NAME, RESUBMITTED_STORAGE_AMOUNT)), List.of(RESUBMITTED_EVIDENCE_URL));
+        List<Map<String, Object>> transactionsBefore = budgetTransactionsOf(applicationId);
 
-        // 成员离队后申请由负责人接手：成员关系失效、经办人改为负责人（接手动作由成员关系票落地，
-        // 这里按接手后的库内结果准备夹具，沿用 02 票同一边界）。
-        jdbcTemplate.update("UPDATE team_membership SET status = 'LEFT' WHERE team_id = ? AND account_id = ?",
-                teamAId, memberA1Id);
-        jdbcTemplate.update("UPDATE compute_application SET handler_account_id = ? WHERE id = ?",
-                ownerAId, applicationId);
+        HttpResponse<String> returnResponse = post(returnPath(expenseId), returnBody(RETURN_REASON), ownerSession);
+        assertThat(returnResponse.statusCode()).isEqualTo(200);
+        JsonNode returned = dataOf(returnResponse);
+        assertThat(returned.path("status").asText()).isEqualTo("PENDING_REVISION");
+        assertThat(returned.path("registrarAccountId").asLong()).isEqualTo(memberA1Id);
+        assertThat(returned.path("recordedAt").asText()).isNotBlank();
+        assertError(put(resubmissionPath, body, ownerSession), 403, "FORBIDDEN");
 
-        // 原申请人已离队：不可见，无法重提。
-        assertError(put(resubmissionPath(expenseId), expenseBody(standardItems(), List.of(EVIDENCE_URL_ONE)),
-                accounts.login(MEMBER_A1_USERNAME)), 404, "EXPENSE_NOT_FOUND");
+        long membershipId = jdbcTemplate.queryForObject(
+                "SELECT id FROM team_membership WHERE team_id = ? AND account_id = ?",
+                Long.class, teamAId, memberA1Id);
+        HttpResponse<String> removal = post(teamPath + "/members/" + membershipId + "/removal", "{}", ownerSession);
+        assertThat(removal.statusCode()).isEqualTo(200);
+        assertThat(dataOf(removal).path("status").asText()).isEqualTo("REMOVED");
+        assertError(put(resubmissionPath, body, memberSession), 404, "EXPENSE_NOT_FOUND");
+        assertError(put(resubmissionPath, body, otherOwnerSession), 404, "EXPENSE_NOT_FOUND");
+        assertThat(dataOf(get(expensePath, ownerSession))).isEqualTo(returned);
 
-        // 接手的负责人以原登记编号重提：登记人改写为负责人。
-        HttpResponse<String> response = put(resubmissionPath(expenseId),
-                expenseBody(standardItems(), List.of(RESUBMITTED_EVIDENCE_URL)),
-                accounts.login(OWNER_A_USERNAME));
-        assertThat(response.statusCode()).as("接手负责人重提应成功，实得 %s", response.body()).isEqualTo(200);
-        assertThat(dataOf(response).path("expenseId").asLong()).isEqualTo(expenseId);
-        assertThat(dataOf(response).path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
-        assertThat(expenseColumnAsLong(expenseId, "registrar_account_id")).isEqualTo(ownerAId);
-        assertThat(expenseColumn(expenseId, "return_reason")).isEqualTo(RETURN_REASON);
+        HttpResponse<String> response = put(resubmissionPath, body, ownerSession);
+        assertThat(response.statusCode()).isEqualTo(200);
+        JsonNode resubmitted = dataOf(response);
+        assertThat(resubmitted.path("expenseId").asLong()).isEqualTo(expenseId);
+        assertThat(resubmitted.path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(resubmitted.path("registrarAccountId").asLong()).isEqualTo(ownerAId);
+        assertThat(resubmitted.path("registrarUsername").asText()).isEqualTo(OWNER_A_USERNAME);
+        assertThat(resubmitted.path("originalRegistrarAccountId").asLong()).isEqualTo(memberA1Id);
+        assertThat(resubmitted.path("recordedAt")).isEqualTo(returned.path("recordedAt"));
+        assertThat(resubmitted.path("returnReason").asText()).isEqualTo(RETURN_REASON);
+        assertThat(resubmitted.path("actualAmount").decimalValue()).isEqualByComparingTo(RESUBMITTED_TOTAL);
+        assertThat(resubmitted.path("evidences")).hasSize(1);
+        assertThat(resubmitted.path("evidences").get(0).path("evidenceUrl").asText())
+                .isEqualTo(RESUBMITTED_EVIDENCE_URL);
+        assertThat(dataOf(get(expensePath, ownerSession))).isEqualTo(resubmitted);
+        assertError(get(expensePath, memberSession), 404, "EXPENSE_NOT_FOUND");
+        assertError(get(expensePath, otherOwnerSession), 404, "EXPENSE_NOT_FOUND");
+
+        JsonNode application = dataOf(get(applicationPath, ownerSession));
+        assertThat(application.path("applicantAccountId").asLong()).isEqualTo(memberA1Id);
+        assertThat(application.path("handlerAccountId").asLong()).isEqualTo(ownerAId);
+        assertThat(application.path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        JsonNode teamBudget = dataOf(get(teamPath + "/budget", ownerSession));
+        JsonNode projectBudget = dataOf(get(teamPath + "/projects/" + projectA1Id + "/budget", ownerSession));
+        assertThat(teamBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(projectBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsBefore);
     }
 
     @Test

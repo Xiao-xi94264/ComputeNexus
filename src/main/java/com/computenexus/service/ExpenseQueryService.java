@@ -69,7 +69,8 @@ public class ExpenseQueryService {
                 .map(this::toEvidenceView)
                 .toList();
         return new ExpenseDetail(expense.getId(), expense.getApplicationId(), expense.getRegistrarAccountId(),
-                expense.getRegistrarUsername(), expense.getCurrency(), expense.getActualAmount(),
+                expense.getRegistrarUsername(), expense.getOriginalRegistrarAccountId(),
+                expense.getCurrency(), expense.getActualAmount(),
                 expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
                 expense.isSimulatedBusinessData(), items, evidences);
     }

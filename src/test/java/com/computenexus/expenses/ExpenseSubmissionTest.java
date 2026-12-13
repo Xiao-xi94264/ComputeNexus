@@ -378,33 +378,53 @@ class ExpenseSubmissionTest {
     @Test
     void ownerRegistersAfterTakingOverDepartedMembersApplication() throws Exception {
         long applicationId = approvedApplication();
+        String applicationPath = "/api/v1/applications/" + applicationId;
+        String expensePath = expensePath(applicationId);
+        String ownerSession = accounts.login(OWNER_A_USERNAME);
+        String memberSession = accounts.login(MEMBER_A1_USERNAME);
+        String otherOwnerSession = accounts.login(OWNER_B_USERNAME);
+        String body = expenseBody(List.of(item(COMPUTE_ITEM_NAME, "75.00")), List.of(EVIDENCE_URL_ONE));
+        List<Map<String, Object>> transactionsBefore = budgetTransactionsOf(applicationId);
 
-        // 成员离队后申请由负责人接手：成员关系失效、经办人改为负责人。
-        // 接手动作本身由团队成员关系票落地，这里按接手后的库内结果准备夹具。
-        jdbcTemplate.update("UPDATE team_membership SET status = 'LEFT' WHERE team_id = ? AND account_id = ?",
-                teamAId, memberA1Id);
-        jdbcTemplate.update("UPDATE compute_application SET handler_account_id = ? WHERE id = ?",
-                ownerAId, applicationId);
+        removeApplicant(ownerSession);
+        JsonNode handedOver = dataOf(get(applicationPath, ownerSession));
+        assertThat(handedOver.path("applicantAccountId").asLong()).isEqualTo(memberA1Id);
+        assertThat(handedOver.path("handlerAccountId").asLong()).isEqualTo(ownerAId);
+        assertThat(handedOver.path("status").asText()).isEqualTo("APPROVED");
+        assertError(get(expensePath, ownerSession), 404, "EXPENSE_NOT_FOUND");
 
-        // 原申请人已失去成员关系：不再可见，无法继续登记。
-        assertError(post(expensePath(applicationId),
-                expenseBody(List.of(item(COMPUTE_ITEM_NAME, "75.00")), List.of(EVIDENCE_URL_ONE)),
-                accounts.login(MEMBER_A1_USERNAME)), 404, "APPLICATION_NOT_FOUND");
+        assertError(post(expensePath, body, memberSession), 404, "APPLICATION_NOT_FOUND");
+        assertError(post(expensePath, body, otherOwnerSession), 404, "APPLICATION_NOT_FOUND");
 
-        // 接手的负责人可以代办登记，登记人记为负责人本人。
-        HttpResponse<String> response = post(expensePath(applicationId),
-                expenseBody(List.of(item(COMPUTE_ITEM_NAME, "75.00")), List.of(EVIDENCE_URL_ONE)),
-                accounts.login(OWNER_A_USERNAME));
+        HttpResponse<String> response = post(expensePath, body, ownerSession);
         assertThat(response.statusCode()).isEqualTo(201);
         JsonNode data = dataOf(response);
+        assertThat(data.path("expenseId").asLong()).isPositive();
         assertThat(data.path("registrarAccountId").asLong()).isEqualTo(ownerAId);
+        assertThat(data.path("originalRegistrarAccountId").asLong()).isEqualTo(ownerAId);
         assertThat(data.path("registrarUsername").asText()).isEqualTo(OWNER_A_USERNAME);
         assertThat(data.path("actualAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(dataOf(get(expensePath, ownerSession))).isEqualTo(data);
+        assertError(get(expensePath, memberSession), 404, "EXPENSE_NOT_FOUND");
+        assertError(get(expensePath, otherOwnerSession), 404, "EXPENSE_NOT_FOUND");
 
-        // 登记后申请仍待费用确认，两级占用保持批准金额。
-        assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        JsonNode application = dataOf(get(applicationPath, ownerSession));
+        assertThat(application.path("applicantAccountId").asLong()).isEqualTo(memberA1Id);
+        assertThat(application.path("handlerAccountId").asLong()).isEqualTo(ownerAId);
+        assertThat(application.path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
         assertThat(expenseCount()).isEqualTo(1);
         assertOccupancyUnchanged();
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsBefore);
+    }
+
+    private void removeApplicant(String ownerSession) throws Exception {
+        long membershipId = jdbcTemplate.queryForObject(
+                "SELECT id FROM team_membership WHERE team_id = ? AND account_id = ?",
+                Long.class, teamAId, memberA1Id);
+        HttpResponse<String> response = post("/api/v1/teams/" + teamAId + "/members/" + membershipId + "/removal",
+                "{}", ownerSession);
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(dataOf(response).path("status").asText()).isEqualTo("REMOVED");
     }
 
     // ---- 夹具 ----
