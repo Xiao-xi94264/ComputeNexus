@@ -48,6 +48,9 @@ public class Expense {
     /** 释放额度：结算时固化的「批准额度减去确认金额」，供同一操作编号重放原结果。 */
     private BigDecimal releasedAmount;
 
+    /** 退回原因：负责人退回时保留的说明；重提后保留退回记录，未被退回过时为空。 */
+    private String returnReason;
+
     /** 记录时间。 */
     private Instant recordedAt;
 
@@ -145,6 +148,14 @@ public class Expense {
 
     public void setReleasedAmount(BigDecimal releasedAmount) {
         this.releasedAmount = releasedAmount;
+    }
+
+    public String getReturnReason() {
+        return returnReason;
+    }
+
+    public void setReturnReason(String returnReason) {
+        this.returnReason = returnReason;
     }
 
     public Instant getRecordedAt() {
