@@ -133,11 +133,11 @@ class ExpenseSubmissionTest {
 
     @AfterEach
     void cleanTables() {
-        // 子表先删：费用明细与凭证引用费用登记，费用登记引用算力申请，流水引用团队、项目与申请。
+        // 子表先删：流水引用费用登记，费用明细与凭证引用费用登记，费用登记引用算力申请。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM expense_item");
         jdbcTemplate.update("DELETE FROM expense_evidence");
         jdbcTemplate.update("DELETE FROM expense");
-        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM approval_record");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");

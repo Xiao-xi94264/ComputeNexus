@@ -1,0 +1,673 @@
+package com.computenexus.expenses;
+
+import com.computenexus.support.AccountSessionFixture;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 04 票验收：负责人确认费用时在同一事务内结算团队与项目预算。
+ *
+ * <p>真实内嵌容器 + 真实 H2 + Flyway 迁移，全部走 HTTP：真实登录、经提交入口建申请、
+ * 经决策入口批准 100.00、经登记入口提交合计 75.00 的费用与凭证，再经本票的确认入口结算，
+ * 最后经 06 票的流水查询入口核对两级流水。失败用例同时核对申请与费用登记状态、
+ * 两级预算与流水均无部分写入。
+ *
+ * <p>确认金额取登记的实际费用，释放差额等于批准额度减去确认金额：批准 100.00、确认 75.00、
+ * 释放 25.00（规格第 5 节、规格复核清单「主流程演示」）。
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class ExpenseConfirmationTest {
+
+    private static final String OWNER_A_USERNAME = "exp-conf-owner-a";
+
+    private static final String MEMBER_A1_USERNAME = "exp-conf-member-a1";
+
+    private static final String MEMBER_A2_USERNAME = "exp-conf-member-a2";
+
+    private static final String OWNER_B_USERNAME = "exp-conf-owner-b";
+
+    private static final String UNJOINED_USERNAME = "exp-conf-unjoined";
+
+    private static final String TEAM_A_NAME = "费用确认团队A";
+
+    private static final String TEAM_B_NAME = "费用确认团队B";
+
+    private static final String PROJECT_A1_NAME = "费用确认项目A1";
+
+    /** 申请与批准金额：两级占用都等于该值。 */
+    private static final String APPROVED_AMOUNT = "100.00";
+
+    private static final String RENTAL_DURATION_HOURS = "100";
+
+    private static final String UNIT_PRICE = "0.50";
+
+    private static final String FIXED_FEE = "20.00";
+
+    private static final String MANDATORY_FEE = "10.00";
+
+    private static final String TEAM_TOTAL_BUDGET = "1000.00";
+
+    private static final String PROJECT_LIMIT = "500.00";
+
+    /** 实际费用合计：低于批准额度，释放 25.00。 */
+    private static final String COMPUTE_ITEM_AMOUNT = "50.00";
+
+    private static final String STORAGE_ITEM_AMOUNT = "25.00";
+
+    private static final String ACTUAL_AMOUNT = "75.00";
+
+    private static final String RELEASED_AMOUNT = "25.00";
+
+    private static final String CONFIRMATION_OPERATION = "confirmation-04-0001";
+
+    private static final String EVIDENCE_URL_ONE = "https://billing.example/expense-04-1.png";
+
+    private static final String EVIDENCE_URL_TWO = "https://billing.example/expense-04-2.pdf";
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    private final HttpClient httpClient = HttpClient.newHttpClient();
+
+    private AccountSessionFixture accounts;
+
+    private Long ownerAId;
+
+    private Long memberA1Id;
+
+    private Long teamAId;
+
+    private Long projectA1Id;
+
+    private Long offerId;
+
+    private int offerSequence;
+
+    @BeforeEach
+    void prepareAccountsTeamsBudgetsAndQuote() throws Exception {
+        cleanTables();
+
+        accounts = new AccountSessionFixture(port, objectMapper);
+        ownerAId = accounts.register(OWNER_A_USERNAME);
+        memberA1Id = accounts.register(MEMBER_A1_USERNAME);
+        accounts.register(MEMBER_A2_USERNAME);
+        Long ownerBId = accounts.register(OWNER_B_USERNAME);
+        accounts.register(UNJOINED_USERNAME);
+
+        teamAId = newTeam(TEAM_A_NAME, ownerAId);
+        Long teamBId = newTeam(TEAM_B_NAME, ownerBId);
+        projectA1Id = newProject(PROJECT_A1_NAME, teamAId);
+
+        insertMembership(teamAId, memberA1Id);
+        insertMembership(teamAId, accountId(MEMBER_A2_USERNAME));
+        insertMembership(teamBId, ownerBId);
+
+        jdbcTemplate.update("INSERT INTO team_budget (team_id, currency, total_budget) VALUES (?, 'CNY', ?)",
+                teamAId, new BigDecimal(TEAM_TOTAL_BUDGET));
+        jdbcTemplate.update("INSERT INTO project_budget (team_id, project_id, project_limit) VALUES (?, ?, ?)",
+                teamAId, projectA1Id, new BigDecimal(PROJECT_LIMIT));
+
+        offerId = insertOfferWithQuote();
+    }
+
+    @AfterEach
+    void cleanTables() {
+        // 子表先删：流水引用费用登记，费用明细与凭证引用费用登记，费用登记引用算力申请。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
+        jdbcTemplate.update("DELETE FROM expense_item");
+        jdbcTemplate.update("DELETE FROM expense_evidence");
+        jdbcTemplate.update("DELETE FROM expense");
+        jdbcTemplate.update("DELETE FROM approval_record");
+        jdbcTemplate.update("DELETE FROM application_snapshot");
+        jdbcTemplate.update("DELETE FROM compute_application");
+        jdbcTemplate.update("DELETE FROM project_budget");
+        jdbcTemplate.update("DELETE FROM team_budget");
+        jdbcTemplate.update("DELETE FROM team_membership");
+        jdbcTemplate.update("DELETE FROM project");
+        jdbcTemplate.update("DELETE FROM team");
+        jdbcTemplate.update("DELETE FROM account");
+        jdbcTemplate.update("DELETE FROM reference_quote");
+        jdbcTemplate.update("DELETE FROM offer");
+        jdbcTemplate.update("DELETE FROM gpu_model");
+        jdbcTemplate.update("DELETE FROM platform");
+    }
+
+    @Test
+    void ownerConfirmsExpenseAndSettlesBothBudgets() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE,
+                EVIDENCE_URL_TWO));
+
+        HttpResponse<String> response = confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME));
+        assertThat(response.statusCode()).as("确认应成功，实得 %s", response.body()).isEqualTo(200);
+        JsonNode data = dataOf(response);
+
+        // 返回确认金额、释放差额与本次结算的操作编号。
+        assertThat(data.path("expenseId").asLong()).isEqualTo(expenseId);
+        assertThat(data.path("applicationId").asLong()).isEqualTo(applicationId);
+        assertThat(data.path("status").asText()).isEqualTo("SETTLED");
+        assertThat(data.path("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(data.path("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
+        assertThat(data.path("operationNumber").asText()).isEqualTo(CONFIRMATION_OPERATION);
+
+        // 流水关联：团队与项目各一行、同一操作编号、变动前为原占用、变动后占用清零。
+        JsonNode transactions = data.path("budgetTransactions");
+        assertThat(transactions).hasSize(2);
+        for (JsonNode transaction : transactions) {
+            assertThat(transaction.path("operationNumber").asText()).isEqualTo(CONFIRMATION_OPERATION);
+            assertThat(transaction.path("changeType").asText()).isEqualTo("SETTLE");
+            assertThat(transaction.path("computeApplicationId").asLong()).isEqualTo(applicationId);
+            assertThat(transaction.path("expenseId").asLong()).isEqualTo(expenseId);
+            assertThat(transaction.path("amountBefore").decimalValue()).isEqualByComparingTo(APPROVED_AMOUNT);
+            assertThat(transaction.path("amountAfter").decimalValue()).isEqualByComparingTo("0.00");
+        }
+        assertThat(transactions.get(0).path("budgetObject").asText()).isEqualTo("TEAM");
+        assertThat(transactions.get(1).path("budgetObject").asText()).isEqualTo("PROJECT");
+
+        // 费用登记与算力申请同时到达已结算，确认人与操作编号落库。
+        assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
+        assertThat(expenseColumnAsNumber(expenseId, "confirmed_by_account_id")).isEqualTo(ownerAId);
+        assertThat(expenseColumn(expenseId, "operation_no")).isEqualTo(CONFIRMATION_OPERATION);
+        assertThat(expenseColumn(expenseId, "confirmed_at")).isNotNull();
+        assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+        assertThat(applicationApprovedAmount(applicationId)).isEqualByComparingTo(APPROVED_AMOUNT);
+
+        // 两级预算：占用清零、已确认支出等于确认金额，审批时的占用被撤销。
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+
+        // 预算查询入口同源：可用预算与项目剩余额度扣除已确认支出、不再被占用。
+        JsonNode teamBudget = dataOf(get("/api/v1/teams/" + teamAId + "/budget",
+                accounts.login(OWNER_A_USERNAME)));
+        assertThat(teamBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo("0.00");
+        assertThat(teamBudget.path("confirmedExpense").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(teamBudget.path("availableBudget").decimalValue()).isEqualByComparingTo("925.00");
+        JsonNode projectBudget = dataOf(get("/api/v1/teams/" + teamAId + "/projects/" + projectA1Id + "/budget",
+                accounts.login(OWNER_A_USERNAME)));
+        assertThat(projectBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo("0.00");
+        assertThat(projectBudget.path("confirmedExpense").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(projectBudget.path("remainingLimit").decimalValue()).isEqualByComparingTo("425.00");
+    }
+
+    @Test
+    void settlementIsVisibleThroughTeamBudgetTransactions() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        HttpResponse<String> response = confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME));
+        assertThat(response.statusCode()).isEqualTo(200);
+
+        // 06 票入口按算力申请回查：审批占用 2 条 + 本次结算 2 条。
+        JsonNode page = dataOf(get("/api/v1/teams/" + teamAId + "/budget-transactions?computeApplicationId="
+                + applicationId, accounts.login(OWNER_A_USERNAME)));
+        assertThat(page.path("totalItems").asLong()).isEqualTo(4L);
+        JsonNode items = page.path("items");
+        assertThat(items).hasSize(4);
+
+        int settleRows = 0;
+        int occupyRows = 0;
+        for (JsonNode item : items) {
+            assertThat(item.path("computeApplicationId").asLong()).isEqualTo(applicationId);
+            assertThat(item.path("teamId").asLong()).isEqualTo(teamAId);
+            assertThat(item.path("projectId").asLong()).isEqualTo(projectA1Id);
+            if ("SETTLE".equals(item.path("changeType").asText())) {
+                settleRows++;
+                // 同一操作编号关联团队与项目两级结算，占用从批准额度降到零。
+                assertThat(item.path("operationNumber").asText()).isEqualTo(CONFIRMATION_OPERATION);
+                assertThat(item.path("expenseId").asLong()).isEqualTo(expenseId);
+                assertThat(item.path("amountBefore").decimalValue()).isEqualByComparingTo(APPROVED_AMOUNT);
+                assertThat(item.path("amountAfter").decimalValue()).isEqualByComparingTo("0.00");
+            } else {
+                occupyRows++;
+                assertThat(item.path("changeType").asText()).isEqualTo("OCCUPY");
+                assertThat(item.path("amountBefore").decimalValue()).isEqualByComparingTo("0.00");
+                assertThat(item.path("amountAfter").decimalValue()).isEqualByComparingTo(APPROVED_AMOUNT);
+            }
+        }
+        assertThat(settleRows).isEqualTo(2);
+        assertThat(occupyRows).isEqualTo(2);
+
+        // 占用减少 100.00、已确认支出增加 75.00，二者之差即释放差额 25.00。
+        assertThat(new BigDecimal(APPROVED_AMOUNT).subtract(teamConfirmedExpense()))
+                .isEqualByComparingTo(RELEASED_AMOUNT);
+    }
+
+    @Test
+    void confirmationWithoutEvidenceIsRejectedWithoutPartialWrite() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of());
+
+        // 规格第 5 节：确认时至少有 1 份有效凭证；无凭证按 422 INVALID_EVIDENCE 拒绝。
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                422, "INVALID_EVIDENCE");
+        assertNothingSettled(applicationId, expenseId);
+
+        // 凭证链接被改成空白同样不算有效凭证。
+        submittedEvidenceIds(expenseId).forEach(id -> jdbcTemplate.update(
+                "UPDATE expense_evidence SET evidence_url = '   ' WHERE id = ?", id));
+        jdbcTemplate.update("INSERT INTO expense_evidence (expense_id, evidence_url, recorded_at) VALUES (?, '  ', ?)",
+                expenseId, Timestamp.valueOf(LocalDateTime.now()));
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                422, "INVALID_EVIDENCE");
+        assertNothingSettled(applicationId, expenseId);
+    }
+
+    @Test
+    void expenseAboveApprovedAmountRequiresSupplement() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId,
+                List.of(item("算力费用", "120.00"), item("存储费用", "5.00")), List.of(EVIDENCE_URL_ONE));
+
+        // 超出批准额度 100.00：返回 SUPPLEMENT_REQUIRED，申请与登记保持待费用确认、占用不撤销。
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                409, "SUPPLEMENT_REQUIRED");
+        assertNothingSettled(applicationId, expenseId);
+        assertThat(expenseColumn(expenseId, "operation_no")).isNull();
+
+        // 追加审批通过后按新增批准额度结算由 05 票承接，本票不改变审批额度；
+        // 这里只确认拒绝后额度仍为原值，再次确认按原额度仍被拒绝。
+        assertThat(applicationApprovedAmount(applicationId)).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                409, "SUPPLEMENT_REQUIRED");
+        assertNothingSettled(applicationId, expenseId);
+    }
+
+    @Test
+    void itemTotalMismatchIsRejectedWithoutPartialWrite() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+
+        // 库内明细合计被改为 78.00，与登记的实际费用 75.00 不一致：按状态冲突拒绝，预算不变。
+        jdbcTemplate.update("UPDATE expense SET actual_amount = 78.00 WHERE id = ?", expenseId);
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                409, "INVALID_TRANSITION");
+        assertThat(expenseStatus(expenseId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("0.00");
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(2);
+    }
+
+    @Test
+    void onlyPendingConfirmationExpenseCanBeConfirmed() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+
+        // 待修改：退回后等待重提，不能确认（03 票入口尚未落地，按退回后的库内状态准备）。
+        jdbcTemplate.update("UPDATE expense SET status = 'PENDING_REVISION' WHERE id = ?", expenseId);
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                409, "INVALID_TRANSITION");
+        assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(2);
+
+        // 恢复待费用确认后可正常结算，证明拒绝只与状态有关。
+        jdbcTemplate.update("UPDATE expense SET status = 'PENDING_EXPENSE_CONFIRMATION' WHERE id = ?", expenseId);
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)).statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void repeatedConfirmationDoesNotSettleTwice() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)).statusCode())
+                .isEqualTo(200);
+        List<Map<String, Object>> transactionsAfterSettlement = budgetTransactionsOf(applicationId);
+        assertThat(transactionsAfterSettlement).hasSize(4);
+
+        // 同一操作编号重放：返回原确认结果，不重复结算、不重复释放。
+        HttpResponse<String> replay = confirm(expenseId, CONFIRMATION_OPERATION,
+                accounts.login(OWNER_A_USERNAME));
+        assertThat(replay.statusCode()).as("重放应返回原结果，实得 %s", replay.body()).isEqualTo(200);
+        JsonNode replayData = dataOf(replay);
+        assertThat(replayData.path("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(replayData.path("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
+        assertThat(replayData.path("operationNumber").asText()).isEqualTo(CONFIRMATION_OPERATION);
+        assertThat(replayData.path("budgetTransactions")).hasSize(2);
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+
+        // 换一个操作编号再次确认：已结算的登记不再接受新的结算，预算与流水保持原值。
+        assertError(confirm(expenseId, "confirmation-04-0002", accounts.login(OWNER_A_USERNAME)),
+                409, "INVALID_TRANSITION");
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(expenseColumn(expenseId, "operation_no")).isEqualTo(CONFIRMATION_OPERATION);
+    }
+
+    @Test
+    void operationNumberUsedByAnotherSettlementIsRejected() throws Exception {
+        long firstApplicationId = approvedApplication();
+        long firstExpenseId = submittedExpense(firstApplicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        assertThat(confirm(firstExpenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)).statusCode())
+                .isEqualTo(200);
+
+        long secondApplicationId = approvedApplication();
+        long secondExpenseId = submittedExpense(secondApplicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+
+        // 同一操作编号已用于另一笔结算：唯一约束兜底，按业务冲突返回 409 而不是 500。
+        assertError(confirm(secondExpenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                409, "INVALID_TRANSITION");
+        assertThat(expenseStatus(secondExpenseId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(applicationStatus(secondApplicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        // 第二笔的占用仍保留，已确认支出只有第一笔。
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(budgetTransactionCount(secondApplicationId)).isEqualTo(2);
+
+        // 换一个未用过的操作编号即可正常结算，说明拒绝只与撞号有关。
+        assertThat(confirm(secondExpenseId, "confirmation-04-0002", accounts.login(OWNER_A_USERNAME)).statusCode())
+                .isEqualTo(200);
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("150.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("150.00");
+    }
+
+    @Test
+    void confirmationRequiresTeamOwnerAndVisibleExpense() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        List<Map<String, Object>> transactionsBefore = budgetTransactionsOf(applicationId);
+
+        // 未登录 401；其他团队负责人、无团队身份与同队其他成员按不可见 404；
+        // 申请人本人可见但没有确认权，403。
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, null), 401, "AUTH_REQUIRED");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_B_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(UNJOINED_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(MEMBER_A1_USERNAME)),
+                403, "FORBIDDEN");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(MEMBER_A2_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+
+        // 编号不存在或非法同样按不可见处理。
+        assertError(confirm(9_999_999L, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+        assertError(post("/api/v1/expenses/abc/confirmation", confirmationBody(CONFIRMATION_OPERATION),
+                accounts.login(OWNER_A_USERNAME)), 404, "EXPENSE_NOT_FOUND");
+
+        // 操作编号缺失：结构性输入问题按 400 拒绝，预算不变。
+        assertError(confirm(expenseId, null, accounts.login(OWNER_A_USERNAME)), 400, "INVALID_INPUT");
+        assertError(confirm(expenseId, "   ", accounts.login(OWNER_A_USERNAME)), 400, "INVALID_INPUT");
+
+        assertNothingSettled(applicationId, expenseId);
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsBefore);
+    }
+
+    // ---- 夹具 ----
+
+    /** 提交并批准一笔申请，返回已批准的申请编号。 */
+    private long approvedApplication() throws Exception {
+        Map<String, String> body = new HashMap<>();
+        body.put("projectId", String.valueOf(projectA1Id));
+        body.put("offerId", String.valueOf(offerId));
+        body.put("requestedAmount", APPROVED_AMOUNT);
+        body.put("rentalDurationHours", RENTAL_DURATION_HOURS);
+        HttpResponse<String> submission = post("/api/v1/teams/" + teamAId + "/applications",
+                objectMapper.writeValueAsString(body), accounts.login(MEMBER_A1_USERNAME));
+        assertThat(submission.statusCode()).as("夹具提交应成功返回 201，实得 %s", submission.body()).isEqualTo(201);
+        long applicationId = dataOf(submission).path("applicationId").asLong();
+
+        HttpResponse<String> approval = post("/api/v1/applications/" + applicationId + "/decisions",
+                decisionBody("APPROVE"), accounts.login(OWNER_A_USERNAME));
+        assertThat(approval.statusCode()).as("夹具批准应成功，实得 %s", approval.body()).isEqualTo(200);
+        assertThat(applicationStatus(applicationId)).isEqualTo("APPROVED");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        return applicationId;
+    }
+
+    /** 以成员身份提交费用登记，返回费用登记编号。 */
+    private long submittedExpense(long applicationId, List<Map<String, String>> items, List<String> evidenceUrls)
+            throws Exception {
+        HttpResponse<String> response = post("/api/v1/applications/" + applicationId + "/expense",
+                expenseBody(items, evidenceUrls), accounts.login(MEMBER_A1_USERNAME));
+        assertThat(response.statusCode()).as("夹具登记应成功返回 201，实得 %s", response.body()).isEqualTo(201);
+        return dataOf(response).path("expenseId").asLong();
+    }
+
+    private List<Map<String, String>> standardItems() {
+        return List.of(item("算力费用", COMPUTE_ITEM_AMOUNT), item("存储费用", STORAGE_ITEM_AMOUNT));
+    }
+
+    private Map<String, String> item(String name, String amount) {
+        Map<String, String> item = new HashMap<>();
+        item.put("name", name);
+        item.put("amount", amount);
+        return item;
+    }
+
+    private String expenseBody(List<Map<String, String>> items, List<String> evidenceUrls) throws Exception {
+        List<Map<String, String>> evidences = new java.util.ArrayList<>();
+        for (String url : evidenceUrls) {
+            evidences.add(Map.of("evidenceUrl", url));
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("items", items);
+        body.put("evidences", evidences);
+        return objectMapper.writeValueAsString(body);
+    }
+
+    private String decisionBody(String action) throws Exception {
+        Map<String, String> body = new HashMap<>();
+        body.put("action", action);
+        return objectMapper.writeValueAsString(body);
+    }
+
+    private String confirmationBody(String operationNumber) throws Exception {
+        Map<String, String> body = new HashMap<>();
+        if (operationNumber != null) {
+            body.put("operationNumber", operationNumber);
+        }
+        return objectMapper.writeValueAsString(body);
+    }
+
+    private long newTeam(String name, Long ownerAccountId) {
+        jdbcTemplate.update("INSERT INTO team (name, owner_account_id) VALUES (?, ?)", name, ownerAccountId);
+        return jdbcTemplate.queryForObject("SELECT id FROM team WHERE name = ?", Long.class, name);
+    }
+
+    private long newProject(String name, long teamId) {
+        jdbcTemplate.update("INSERT INTO project (name, team_id) VALUES (?, ?)", name, teamId);
+        return jdbcTemplate.queryForObject("SELECT id FROM project WHERE name = ?", Long.class, name);
+    }
+
+    private void insertMembership(long teamId, long accountId) {
+        jdbcTemplate.update("INSERT INTO team_membership (team_id, account_id, status) VALUES (?, ?, 'ACTIVE')",
+                teamId, accountId);
+    }
+
+    /** 写入一条按卡计费的完整报价，预计总费用 0.50 × 1 卡 × 100 小时 + 20.00 + 10.00 = 80.00。 */
+    private long insertOfferWithQuote() {
+        int seq = ++offerSequence;
+        String platformSource = "https://expense-conf-platform.example/seq-" + seq;
+        jdbcTemplate.update("""
+                INSERT INTO platform (name, source_url, quote_validity_hours)
+                VALUES ('费用确认平台', ?, 24)
+                """, platformSource);
+        Long platformId = jdbcTemplate.queryForObject(
+                "SELECT id FROM platform WHERE source_url = ?", Long.class, platformSource);
+        String gpuSource = "https://vendor.example/expense-conf-a100-" + seq;
+        jdbcTemplate.update("""
+                INSERT INTO gpu_model (name, parameters, source_url)
+                VALUES ('NVIDIA A100 80GB', '80GB HBM2e', ?)
+                """, gpuSource);
+        Long gpuModelId = jdbcTemplate.queryForObject(
+                "SELECT id FROM gpu_model WHERE source_url = ?", Long.class, gpuSource);
+        String offerSource = "https://expense-conf-platform.example/a100-1-" + seq;
+        jdbcTemplate.update("""
+                INSERT INTO offer (platform_id, gpu_model_id, gpu_count, configuration, source_url,
+                                   rental_entry_url, entry_status)
+                VALUES (?, ?, 1, '8 vCPU / 32GB', ?, 'https://expense-conf-platform.example/a100-1/order',
+                        'CONFIRMED_AVAILABLE')
+                """, platformId, gpuModelId, offerSource);
+        long offer = jdbcTemplate.queryForObject(
+                "SELECT id FROM offer WHERE source_url = ?", Long.class, offerSource);
+        LocalDateTime verifiedAt = LocalDateTime.now().minusHours(1);
+        LocalDateTime expiresAt = LocalDateTime.now().plusDays(7);
+        jdbcTemplate.update("""
+                INSERT INTO reference_quote
+                    (offer_id, source_url, currency, billing_mode, unit_price, fixed_fee,
+                     billing_quantity, mandatory_fee, verified_at, expires_at)
+                VALUES (?, ?, 'CNY', 'PER_GPU_HOUR', ?, ?, 1.0000, ?, ?, ?)
+                """, offer, offerSource + "/quote", new BigDecimal(UNIT_PRICE), new BigDecimal(FIXED_FEE),
+                new BigDecimal(MANDATORY_FEE), Timestamp.valueOf(verifiedAt), Timestamp.valueOf(expiresAt));
+        return offer;
+    }
+
+    // ---- 数据库断言 ----
+
+    /** 失败后状态、两级预算与流水都没有部分写入。 */
+    private void assertNothingSettled(long applicationId, long expenseId) {
+        assertThat(expenseStatus(expenseId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo(APPROVED_AMOUNT);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("0.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("0.00");
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(2);
+    }
+
+    private List<Long> submittedEvidenceIds(long expenseId) {
+        return jdbcTemplate.queryForList("SELECT id FROM expense_evidence WHERE expense_id = ?",
+                Long.class, expenseId);
+    }
+
+    private BigDecimal teamOccupiedBudget() {
+        return jdbcTemplate.queryForObject("SELECT occupied_budget FROM team_budget WHERE team_id = ?",
+                BigDecimal.class, teamAId);
+    }
+
+    private BigDecimal teamConfirmedExpense() {
+        return jdbcTemplate.queryForObject("SELECT confirmed_expense FROM team_budget WHERE team_id = ?",
+                BigDecimal.class, teamAId);
+    }
+
+    private BigDecimal projectOccupiedBudget() {
+        return jdbcTemplate.queryForObject(
+                "SELECT occupied_budget FROM project_budget WHERE team_id = ? AND project_id = ?",
+                BigDecimal.class, teamAId, projectA1Id);
+    }
+
+    private BigDecimal projectConfirmedExpense() {
+        return jdbcTemplate.queryForObject(
+                "SELECT confirmed_expense FROM project_budget WHERE team_id = ? AND project_id = ?",
+                BigDecimal.class, teamAId, projectA1Id);
+    }
+
+    private List<Map<String, Object>> budgetTransactionsOf(long applicationId) {
+        return jdbcTemplate.queryForList("""
+                SELECT operation_no, team_id, project_id, compute_application_id, budget_object,
+                       change_type, amount_before, amount_after, recorded_at
+                FROM budget_transaction
+                WHERE compute_application_id = ?
+                ORDER BY id
+                """, applicationId);
+    }
+
+    private long budgetTransactionCount(long applicationId) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM budget_transaction WHERE compute_application_id = ?", Long.class, applicationId);
+        return count == null ? 0L : count;
+    }
+
+    private String applicationStatus(long applicationId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM compute_application WHERE id = ?",
+                String.class, applicationId);
+    }
+
+    private BigDecimal applicationApprovedAmount(long applicationId) {
+        return jdbcTemplate.queryForObject("SELECT approved_amount FROM compute_application WHERE id = ?",
+                BigDecimal.class, applicationId);
+    }
+
+    private String expenseStatus(long expenseId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM expense WHERE id = ?", String.class, expenseId);
+    }
+
+    private String expenseColumn(long expenseId, String column) {
+        return jdbcTemplate.queryForObject("SELECT " + column + " FROM expense WHERE id = ?",
+                String.class, expenseId);
+    }
+
+    private Long expenseColumnAsNumber(long expenseId, String column) {
+        return jdbcTemplate.queryForObject("SELECT " + column + " FROM expense WHERE id = ?",
+                Long.class, expenseId);
+    }
+
+    private long accountId(String username) {
+        return jdbcTemplate.queryForObject("SELECT id FROM account WHERE username = ?", Long.class, username);
+    }
+
+    // ---- HTTP ----
+
+    private HttpResponse<String> confirm(long expenseId, String operationNumber, String sessionId) throws Exception {
+        return post("/api/v1/expenses/" + expenseId + "/confirmation", confirmationBody(operationNumber), sessionId);
+    }
+
+    private HttpResponse<String> post(String path, String jsonBody, String sessionId) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(accounts.url(path)))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody));
+        if (sessionId != null) {
+            builder.header("Cookie", "JSESSIONID=" + sessionId);
+        }
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> get(String path, String sessionId) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(accounts.url(path))).GET();
+        if (sessionId != null) {
+            builder.header("Cookie", "JSESSIONID=" + sessionId);
+        }
+        return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode dataOf(HttpResponse<String> response) throws Exception {
+        JsonNode body = objectMapper.readTree(response.body());
+        assertThat(body.path("code").asText()).as("期望成功返回，实得 %s", response.body()).isEqualTo("0");
+        return body.path("data");
+    }
+
+    private void assertError(HttpResponse<String> response, int expectedStatus, String expectedCode)
+            throws Exception {
+        assertThat(response.statusCode()).as("期望 %s，实得 %s", expectedStatus, response.body())
+                .isEqualTo(expectedStatus);
+        JsonNode body = objectMapper.readTree(response.body());
+        assertThat(body.path("code").asText()).isEqualTo(expectedCode);
+        assertThat(body.path("message").asText()).isNotBlank();
+        assertThat(body.path("data").isNull()).isTrue();
+    }
+}

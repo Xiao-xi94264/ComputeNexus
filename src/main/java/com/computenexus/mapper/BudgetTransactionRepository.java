@@ -26,7 +26,7 @@ import java.util.List;
 public class BudgetTransactionRepository {
 
     private static final String SELECT_COLUMNS = """
-            SELECT id, operation_no, team_id, project_id, compute_application_id,
+            SELECT id, operation_no, team_id, project_id, compute_application_id, expense_id,
                    budget_object, change_type, amount_before, amount_after, recorded_at
             FROM budget_transaction
             """;
@@ -46,16 +46,17 @@ public class BudgetTransactionRepository {
         GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update("""
                 INSERT INTO budget_transaction
-                    (operation_no, team_id, project_id, compute_application_id, budget_object,
+                    (operation_no, team_id, project_id, compute_application_id, expense_id, budget_object,
                      change_type, amount_before, amount_after, recorded_at)
                 VALUES
-                    (:operationNo, :teamId, :projectId, :computeApplicationId, :budgetObject,
+                    (:operationNo, :teamId, :projectId, :computeApplicationId, :expenseId, :budgetObject,
                      :changeType, :amountBefore, :amountAfter, :recordedAt)
                 """, new MapSqlParameterSource()
                 .addValue("operationNo", transaction.getOperationNumber())
                 .addValue("teamId", transaction.getTeamId())
                 .addValue("projectId", transaction.getProjectId())
                 .addValue("computeApplicationId", transaction.getComputeApplicationId())
+                .addValue("expenseId", transaction.getExpenseId())
                 .addValue("budgetObject", transaction.getBudgetObject() == null
                         ? null : transaction.getBudgetObject().name())
                 .addValue("changeType", transaction.getChangeType() == null
@@ -99,6 +100,17 @@ public class BudgetTransactionRepository {
         return total == null ? 0L : total;
     }
 
+    /**
+     * 按操作编号读取该次变动的全部流水，按写入顺序返回团队行在前、项目行在后。
+     *
+     * <p>同一操作编号的两行由 {@code (operation_no, budget_object)} 唯一约束限定为至多两行；
+     * 费用确认按同一操作编号重放原结果时用它取回原始流水关联，不重新写入。
+     */
+    public List<BudgetTransaction> findByOperationNumber(String operationNumber) {
+        return jdbcTemplate.query(SELECT_COLUMNS + " WHERE operation_no = :operationNumber ORDER BY id",
+                new MapSqlParameterSource("operationNumber", operationNumber), this::mapTransaction);
+    }
+
     private String filterClause(long teamId, Long projectId, Long computeApplicationId,
                                 MapSqlParameterSource params) {
         StringBuilder clause = new StringBuilder(" WHERE team_id = :teamId");
@@ -122,6 +134,8 @@ public class BudgetTransactionRepository {
         transaction.setProjectId(rs.getLong("project_id"));
         long computeApplicationId = rs.getLong("compute_application_id");
         transaction.setComputeApplicationId(rs.wasNull() ? null : computeApplicationId);
+        long expenseId = rs.getLong("expense_id");
+        transaction.setExpenseId(rs.wasNull() ? null : expenseId);
         transaction.setBudgetObject(BudgetObject.valueOf(rs.getString("budget_object")));
         transaction.setChangeType(BudgetChangeType.valueOf(rs.getString("change_type")));
         transaction.setAmountBefore(rs.getBigDecimal("amount_before"));

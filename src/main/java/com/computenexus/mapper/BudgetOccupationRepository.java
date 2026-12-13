@@ -12,15 +12,16 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 两级预算的占用写入：按固定顺序锁定团队与项目预算行，再同额增加占用。
+ * 两级预算的余额写入：按固定顺序锁定团队与项目预算行，再同额占用、释放或计入已确认支出。
  *
  * <p>审批在读取余额、校验额度与写入占用之间必须没有其他事务插入，否则两个并发批准
  * 可能读到同一余额后同时占用（ADR 0017 舍弃的做法）。本类用 {@code SELECT ... FOR UPDATE}
  * 先锁定团队预算、再锁定项目预算：竞争同一团队额度的审批按此顺序等待前一事务结束，
  * 后到者读到的是前一笔提交后的最新余额。固定「团队先于项目」的顺序同时避免两笔审批
- * 交叉持锁（规格复核清单的团队额度先于项目额度）。
+ * 交叉持锁（规格复核清单的团队额度先于项目额度）。费用确认的结算沿用同一顺序。
  *
- * <p>锁定与增加在同一事务内由调用方保证；占用增加额等于批准金额，团队与项目各记一次。
+ * <p>锁定与写入在同一事务内由调用方保证；占用增加额等于批准金额，团队与项目各记一次；
+ * 结算时撤销该申请的剩余占用并计入实际费用，团队与项目各记一次。
  */
 @Component
 public class BudgetOccupationRepository {
@@ -145,6 +146,38 @@ public class BudgetOccupationRepository {
                 UPDATE project_budget
                 SET occupied_budget = occupied_budget - :amount
                 WHERE id = :id AND occupied_budget >= :amount
+                """, new MapSqlParameterSource()
+                .addValue("id", projectBudgetId)
+                .addValue("amount", amount));
+    }
+
+    /**
+     * 计入团队已确认支出：确认费用时把实际费用记入团队预算。
+     *
+     * <p>与同一次结算的占用撤销、流水写入在同一事务内完成；加锁顺序不变，仍由调用方先锁团队再锁项目。
+     *
+     * @return 实际写入行数；调用方在行数为 0 时按失败处理
+     */
+    public int increaseTeamConfirmedExpense(long teamBudgetId, BigDecimal amount) {
+        return jdbcTemplate.update("""
+                UPDATE team_budget
+                SET confirmed_expense = confirmed_expense + :amount
+                WHERE id = :id
+                """, new MapSqlParameterSource()
+                .addValue("id", teamBudgetId)
+                .addValue("amount", amount));
+    }
+
+    /**
+     * 计入项目已确认支出：与团队同额、同事务、同操作编号。
+     *
+     * @return 实际写入行数；调用方在行数为 0 时按失败处理
+     */
+    public int increaseProjectConfirmedExpense(long projectBudgetId, BigDecimal amount) {
+        return jdbcTemplate.update("""
+                UPDATE project_budget
+                SET confirmed_expense = confirmed_expense + :amount
+                WHERE id = :id
                 """, new MapSqlParameterSource()
                 .addValue("id", projectBudgetId)
                 .addValue("amount", amount));

@@ -252,7 +252,27 @@ public enum ErrorCode {
      * <p>只有已批准的申请能进入待费用确认；待审批、待修改、已拒绝、已取消与已结算
      * 都不接受新的登记。失败不改变申请状态、两级占用与预算流水。
      */
-    EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409);
+    EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409),
+
+    /**
+     * 费用登记：确认时的凭证不满足最低要求（规格第 4 节对确认接口声明 422 INVALID_EVIDENCE）。
+     *
+     * <p>依据规格第 5 节与规格复核清单「确认时至少有一份有效凭证」：一份登记下至少要有
+     * 一条凭证记录，且凭证链接去空白后非空。有效不额外要求链接形态——登记入口只校验链接
+     * 非空与列宽，确认环节再引入第二套校验会让已接受的登记无法确认。
+     * 失败不改变登记与申请状态、两级预算与流水。
+     */
+    INVALID_EVIDENCE("INVALID_EVIDENCE", 422),
+
+    /**
+     * 费用登记：登记的实际费用超出当前批准额度，需要先完成追加预算审批
+     * （规格第 2、4 节对确认接口声明 409 SUPPLEMENT_REQUIRED）。
+     *
+     * <p>批准额度指申请当前已批准的额度（本票阶段为唯一一次批准的金额）。超出时登记保持
+     * 待费用确认、申请保持待费用确认，占用不撤销、不写流水；追加预算审批由算力申请规格的
+     * 申请变更入口处理，通过后再次确认按新增额度结算。
+     */
+    SUPPLEMENT_REQUIRED("SUPPLEMENT_REQUIRED", 409);
 
     private final String code;
     private final int httpStatus;

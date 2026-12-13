@@ -36,6 +36,18 @@ public class Expense {
     /** 状态，列名由字段名派生为 status。 */
     private ExpenseStatus status;
 
+    /** 确认人：确认本笔实际费用的所属团队负责人；待费用确认时为空。 */
+    private Long confirmedByAccountId;
+
+    /** 结算操作编号：本次结算与两条预算流水共用的编号；待费用确认时为空。 */
+    private String operationNumber;
+
+    /** 确认时间；待费用确认时为空。 */
+    private Instant confirmedAt;
+
+    /** 释放额度：结算时固化的「批准额度减去确认金额」，供同一操作编号重放原结果。 */
+    private BigDecimal releasedAmount;
+
     /** 记录时间。 */
     private Instant recordedAt;
 
@@ -101,6 +113,38 @@ public class Expense {
 
     public void setStatus(ExpenseStatus status) {
         this.status = status;
+    }
+
+    public Long getConfirmedByAccountId() {
+        return confirmedByAccountId;
+    }
+
+    public void setConfirmedByAccountId(Long confirmedByAccountId) {
+        this.confirmedByAccountId = confirmedByAccountId;
+    }
+
+    public String getOperationNumber() {
+        return operationNumber;
+    }
+
+    public void setOperationNumber(String operationNumber) {
+        this.operationNumber = operationNumber;
+    }
+
+    public Instant getConfirmedAt() {
+        return confirmedAt;
+    }
+
+    public void setConfirmedAt(Instant confirmedAt) {
+        this.confirmedAt = confirmedAt;
+    }
+
+    public BigDecimal getReleasedAmount() {
+        return releasedAmount;
+    }
+
+    public void setReleasedAmount(BigDecimal releasedAmount) {
+        this.releasedAmount = releasedAmount;
     }
 
     public Instant getRecordedAt() {
