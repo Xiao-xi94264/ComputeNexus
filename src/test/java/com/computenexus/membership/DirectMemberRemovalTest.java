@@ -238,6 +238,16 @@ class DirectMemberRemovalTest {
                 .isEqualTo(snapshotsBefore);
         assertThat(singleRow("SELECT * FROM expense")).isEqualTo(expenseBefore);
 
+        // 预算接口同样可核对两级占用未释放：团队余额与项目剩余额度都扣着原占用。
+        String ownerSession = accounts.login(OWNER_A_USERNAME);
+        JsonNode teamBudget = dataOf(get("/api/v1/teams/" + teamAId + "/budget", ownerSession));
+        assertThat(teamBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo("5682.00");
+        assertThat(teamBudget.path("availableBudget").decimalValue()).isEqualByComparingTo("14318.00");
+        JsonNode projectBudget = dataOf(get("/api/v1/teams/" + teamAId + "/projects/" + projectAId + "/budget",
+                ownerSession));
+        assertThat(projectBudget.path("occupiedBudget").decimalValue()).isEqualByComparingTo("5682.00");
+        assertThat(projectBudget.path("remainingLimit").decimalValue()).isEqualByComparingTo("2318.00");
+
         // 详情回查：负责人接手后可读，原申请人仍在历史里。
         JsonNode detail = dataOf(get("/api/v1/applications/" + approvedId, accounts.login(OWNER_A_USERNAME)));
         assertThat(detail.path("status").asText()).isEqualTo("APPROVED");
@@ -249,12 +259,12 @@ class DirectMemberRemovalTest {
         assertThat(cancelledDetail.path("status").asText()).isEqualTo("CANCELLED");
         assertThat(cancelledDetail.path("approvalRecords")).hasSize(2);
 
-        // 原成员失去团队权限：预算查看按不可见 404，本人申请不再可见，也无法再管理成员。
+        // 原成员失去团队权限：预算与成员关系按不可见 404，本人申请不再可见。
         assertError(get("/api/v1/teams/" + teamAId + "/budget", accounts.login(MEMBER_USERNAME)),
                 404, "TEAM_NOT_FOUND");
         assertError(get("/api/v1/applications/" + pendingApprovalId, accounts.login(MEMBER_USERNAME)),
                 404, "APPLICATION_NOT_FOUND");
-        assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(MEMBER_USERNAME)), 403, "403");
+        assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(MEMBER_USERNAME)), 404, "TEAM_NOT_FOUND");
     }
 
     @Test
@@ -280,6 +290,9 @@ class DirectMemberRemovalTest {
                 404, "MEMBERSHIP_NOT_FOUND");
         assertError(post("/api/v1/teams/" + teamAId + "/members/abc/removal", null,
                 accounts.login(OWNER_A_USERNAME)), 404, "MEMBERSHIP_NOT_FOUND");
+        // 团队编号非法：与成员列表同口径返回 400，不用容器默认错误页。
+        assertError(post("/api/v1/teams/abc/members/" + membershipId + "/removal", null,
+                accounts.login(OWNER_A_USERNAME)), 400, "INVALID_INPUT");
 
         // 全部失败后：关系仍有效，申请与审批记录保持原状，无预算写入。
         assertThat(membershipStatus(membershipId)).isEqualTo("ACTIVE");
@@ -346,12 +359,16 @@ class DirectMemberRemovalTest {
         assertThat(defaultPage.path("pageSize").asInt()).isEqualTo(20);
 
         assertError(get(MEMBERS_PATH.formatted(teamAId), null), 401, "401");
+        // 在团队范围内但不是负责人：可见但无权，403。
         assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(MEMBER_USERNAME)), 403, "403");
         assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(OTHER_MEMBER_USERNAME)), 403, "403");
-        assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(OWNER_B_USERNAME)), 403, "403");
+        // 不在团队范围内（其他团队负责人、无团队身份账号）：按不可见 404，与预算读取同口径。
+        assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(OWNER_B_USERNAME)), 404, "TEAM_NOT_FOUND");
+        assertError(get(MEMBERS_PATH.formatted(teamAId), accounts.login(UNJOINED_USERNAME)), 404, "TEAM_NOT_FOUND");
         assertError(get(MEMBERS_PATH.formatted(999999), ownerSession), 404, "TEAM_NOT_FOUND");
         assertError(get(MEMBERS_PATH.formatted(teamAId) + "?page=0", ownerSession), 400, "INVALID_INPUT");
         assertError(get(MEMBERS_PATH.formatted(teamAId) + "?pageSize=101", ownerSession), 400, "INVALID_INPUT");
+        assertError(get("/api/v1/teams/abc/members", ownerSession), 400, "INVALID_INPUT");
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.computenexus.controller;
 
 import com.computenexus.common.BizException;
+import com.computenexus.common.ErrorCode;
 import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.AddMemberRequest;
@@ -95,11 +96,13 @@ public class TeamController {
      */
     @GetMapping("/{teamId}/members")
     public ResponseEntity<Result<PageResponse<TeamMembershipResponse>>> listMembers(
-            @PathVariable("teamId") String teamId,
+            @PathVariable("teamId") String teamIdRaw,
             @RequestParam(required = false) String page,
             @RequestParam(required = false) String pageSize,
             HttpServletRequest httpRequest) {
         try {
+            // 编号解析先于登录校验：与移除入口同口径，路径编号非法一律 400，不落到容器默认错误页。
+            long teamId = parseTeamId(teamIdRaw);
             // 门禁先于查询：未登录时不读取任何成员记录。
             Account account = currentAccountService.requireCurrentAccount(httpRequest);
             return ResponseEntity.ok(Result.success(
@@ -115,16 +118,35 @@ public class TeamController {
      */
     @PostMapping("/{teamId}/members/{membershipId}/removal")
     public ResponseEntity<Result<TeamMembershipResponse>> removeMember(
-            @PathVariable Long teamId,
+            @PathVariable("teamId") String teamIdRaw,
             @PathVariable("membershipId") String membershipId,
             HttpServletRequest httpRequest) {
         try {
+            long teamId = parseTeamId(teamIdRaw);
             Account owner = teamMembershipAccessService.requireMemberManagementOwner(teamId, httpRequest);
             return ResponseEntity.ok(Result.success(
                     memberRemovalService.removeMember(teamId, membershipId, owner.getId())));
         } catch (BizException e) {
             return failure(e);
         }
+    }
+
+    /**
+     * 团队编号按字符串接收再解析：与成员列表、移除两个入口共用同一口径，
+     * 非正整数返回 400 {@code INVALID_INPUT}，不落到容器的默认错误页。
+     */
+    private long parseTeamId(String raw) {
+        if (raw != null && !raw.isBlank()) {
+            try {
+                long value = Long.parseLong(raw.trim());
+                if (value >= 1) {
+                    return value;
+                }
+            } catch (NumberFormatException ignored) {
+                // 落到下方统一抛出，不区分「非数字」与「非正数」，避免泄露解析细节。
+            }
+        }
+        throw new BizException(ErrorCode.INVALID_INPUT, "团队编号必须是正整数");
     }
 
     private <T> ResponseEntity<Result<T>> failure(BizException e) {

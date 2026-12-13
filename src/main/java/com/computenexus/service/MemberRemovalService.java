@@ -124,7 +124,7 @@ public class MemberRemovalService {
         }
         membership.setStatus(TeamMembershipStatus.REMOVED);
 
-        settleInFlightApplications(teamId, membership.getAccountId(), operatorAccountId);
+        handleInFlightApplications(teamId, membership.getAccountId(), operatorAccountId);
 
         Account account = accountRepository.findById(membership.getAccountId())
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, "成员账号读取失败"));
@@ -134,11 +134,11 @@ public class MemberRemovalService {
     /**
      * 逐笔处理该成员在本团队的全部申请：取消未批准、交接已批准与待费用确认、保留终态历史。
      */
-    private void settleInFlightApplications(long teamId, long applicantAccountId, long ownerAccountId) {
+    private void handleInFlightApplications(long teamId, long applicantAccountId, long ownerAccountId) {
         List<ComputeApplication> applications =
                 computeApplicationRepository.findByTeamIdAndApplicantAccountId(teamId, applicantAccountId);
         for (ComputeApplication application : applications) {
-            settleOne(application.getId(), applicantAccountId, ownerAccountId);
+            handleOneInFlightApplication(application.getId(), applicantAccountId, ownerAccountId);
         }
     }
 
@@ -146,7 +146,7 @@ public class MemberRemovalService {
      * 按申请的实际状态分派一次处理；条件更新影响 0 行说明读取后状态被并发改变，
      * 重新读取后按新状态再分派，最多 {@value #MAX_STATE_ATTEMPTS} 次。
      */
-    private void settleOne(long applicationId, long applicantAccountId, long ownerAccountId) {
+    private void handleOneInFlightApplication(long applicationId, long applicantAccountId, long ownerAccountId) {
         for (int attempt = 0; attempt < MAX_STATE_ATTEMPTS; attempt++) {
             ComputeApplication current = computeApplicationRepository.findById(applicationId)
                     .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, APPLICATION_MISSING_MESSAGE));
