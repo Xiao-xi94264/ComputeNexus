@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -21,8 +23,12 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /**
  * 04 票验收：负责人确认费用时在同一事务内结算团队与项目预算。
@@ -144,6 +150,7 @@ class ExpenseConfirmationTest {
         jdbcTemplate.update("DELETE FROM expense_evidence");
         jdbcTemplate.update("DELETE FROM expense");
         jdbcTemplate.update("DELETE FROM approval_record");
+        jdbcTemplate.update("DELETE FROM application_change");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");
         jdbcTemplate.update("DELETE FROM project_budget");
@@ -277,6 +284,136 @@ class ExpenseConfirmationTest {
         assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)),
                 422, "INVALID_EVIDENCE");
         assertNothingSettled(applicationId, expenseId);
+    }
+
+    @Test
+    void approvedSupplementCoversOverrunAndIsOccupiedOnlyOnce() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, List.of(item("算力费用", "120.00")),
+                List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertSupplementRequired(applicationId, expenseId, owner, APPROVED_AMOUNT);
+
+        String decisionPath = submitSupplement(applicationId, "20.00");
+        assertSupplementRequired(applicationId, expenseId, owner, APPROVED_AMOUNT);
+        dataOf(post(decisionPath, decisionBody("APPROVE"), owner));
+        assertThat(applicationApprovedAmount(applicationId)).isEqualByComparingTo("120.00");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("120.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("120.00");
+
+        HttpResponse<String> result = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(result.statusCode()).isEqualTo(200);
+        JsonNode settlement = dataOf(result);
+        assertThat(settlement.path("confirmedAmount").decimalValue()).isEqualByComparingTo("120.00");
+        assertThat(settlement.required("releasedAmount").decimalValue()).isEqualByComparingTo("0.00");
+        assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+        assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("120.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("120.00");
+
+        for (String object : List.of("TEAM", "PROJECT")) {
+            assertThat(jdbcTemplate.query("""
+                    SELECT change_type, amount_before, amount_after
+                    FROM budget_transaction WHERE compute_application_id = ? AND budget_object = ?
+                    ORDER BY id
+                    """, (rs, row) -> rs.getString(1) + " " + rs.getBigDecimal(2) + " -> " + rs.getBigDecimal(3),
+                    applicationId, object)).containsExactly(
+                    "OCCUPY 0.00 -> 100.00", "OCCUPY 100.00 -> 120.00", "SETTLE 120.00 -> 0.00");
+        }
+    }
+
+    private String submitSupplement(long applicationId, String amount) throws Exception {
+        String path = "/api/v1/applications/" + applicationId + "/changes";
+        String body = objectMapper.writeValueAsString(Map.of("changeType", "SUPPLEMENTAL_BUDGET",
+                "supplementalAmount", amount, "reason", "租期延长"));
+        JsonNode change = dataOf(post(path, body, accounts.login(MEMBER_A1_USERNAME)));
+        assertThat(change.path("status").asText()).isEqualTo("PENDING_APPROVAL");
+        return path + "/" + change.required("changeId").asLong() + "/decisions";
+    }
+
+    private void assertSupplementRequired(long applicationId, long expenseId, String owner,
+                                          String approvedTotal) throws Exception {
+        var before = budgetTransactionsOf(applicationId);
+        HttpResponse<String> response = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertError(response, 409, "SUPPLEMENT_REQUIRED");
+        assertThat(objectMapper.readTree(response.body()).path("message").asText())
+                .contains("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(expenseStatus(expenseId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(applicationApprovedAmount(applicationId)).isEqualByComparingTo(approvedTotal);
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo(approvedTotal);
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo(approvedTotal);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("0.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("0.00");
+        assertThat(expenseColumn(expenseId, "operation_no")).isNull();
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(before);
+    }
+
+    @Test
+    void settlementQueuedBehindApprovalReleasesTheUpdatedOccupation() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String decisionPath = submitSupplement(applicationId, "20.00");
+        String owner = accounts.login(OWNER_A_USERNAME);
+
+        // 用项目锁暂停已持有团队锁的追加审批，让确认排在审批之后，避免靠休眠猜测顺序。
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<HttpResponse<String>> approval;
+            Future<HttpResponse<String>> confirmation;
+            try (var connection = jdbcTemplate.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                try (var statement = connection.prepareStatement(
+                        "SELECT id FROM project_budget WHERE project_id = ? FOR UPDATE")) {
+                    statement.setLong(1, projectA1Id);
+                    statement.executeQuery().close();
+                }
+                approval = workers.submit(() -> post(decisionPath, decisionBody("APPROVE"), owner));
+                awaitBlockedRequests(1);
+                confirmation = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
+                awaitBlockedRequests(2);
+                connection.commit();
+            }
+
+            dataOf(approval.get(5, TimeUnit.SECONDS));
+            JsonNode settled = dataOf(confirmation.get(5, TimeUnit.SECONDS));
+            assertThat(settled.required("releasedAmount").decimalValue()).isEqualByComparingTo("45.00");
+            assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+            assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+            assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+            assertThat(projectConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    private void awaitBlockedRequests(int count) {
+        await().pollInterval(10, TimeUnit.MILLISECONDS).atMost(2, TimeUnit.SECONDS).until(() ->
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",
+                        Integer.class) == count);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "REJECT, REJECTED, 20.00, 100.00",
+            "CANCEL, CANCELLED, 20.00, 100.00",
+            "APPROVE, APPROVED, 19.99, 119.99"
+    })
+    void insufficientSupplementDoesNotAllowSettlement(String action, String status, String amount,
+                                                     String approvedTotal) throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, List.of(item("算力费用", "120.00")),
+                List.of(EVIDENCE_URL_ONE));
+        String path = submitSupplement(applicationId, amount);
+        String owner = accounts.login(OWNER_A_USERNAME);
+        String actor = action.equals("CANCEL") ? accounts.login(MEMBER_A1_USERNAME) : owner;
+        String body = objectMapper.writeValueAsString(Map.of("action", action, "reason", "核对追加金额"));
+        assertThat(dataOf(post(path, body, actor)).path("change").path("status").asText()).isEqualTo(status);
+
+        assertSupplementRequired(applicationId, expenseId, owner, approvedTotal);
     }
 
     @Test

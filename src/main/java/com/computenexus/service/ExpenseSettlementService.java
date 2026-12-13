@@ -153,6 +153,9 @@ public class ExpenseSettlementService {
         requireItemTotalMatchesRecordedAmount(expense);
         requireValidEvidence(expense);
 
+        // 与追加审批共用团队预算锁，等在先的审批提交后再读取已含追加的批准总额。
+        TeamBudget teamBudget = budgetOccupationRepository.lockTeamBudget(expense.getTeamId())
+                .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, TEAM_BUDGET_MISSING_MESSAGE));
         ComputeApplication application = computeApplicationRepository.findById(expense.getApplicationId())
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, APPLICATION_MISSING_MESSAGE));
         if (application.getStatus() != ComputeApplicationStatus.PENDING_EXPENSE_CONFIRMATION) {
@@ -165,12 +168,10 @@ public class ExpenseSettlementService {
         BigDecimal remainingOccupation = requireRemainingOccupation(application);
         BigDecimal releasedAmount = remainingOccupation.subtract(confirmedAmount);
         if (releasedAmount.signum() < 0) {
-            throw new BizException(ErrorCode.SUPPLEMENT_REQUIRED, SUPPLEMENT_REQUIRED_MESSAGE);
+            throw new BizException(ErrorCode.SUPPLEMENT_REQUIRED,
+                    SUPPLEMENT_REQUIRED_MESSAGE + "，费用登记当前状态为 " + expense.getStatus().name());
         }
 
-        // 最新余额：锁定团队预算行，竞争同一团队额度的审批与结算在此排队。
-        TeamBudget teamBudget = budgetOccupationRepository.lockTeamBudget(expense.getTeamId())
-                .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, TEAM_BUDGET_MISSING_MESSAGE));
         if (teamBudget.getOccupiedBudget().compareTo(remainingOccupation) < 0) {
             throw new BizException(ErrorCode.INTERNAL_ERROR, OCCUPATION_INCONSISTENT_MESSAGE);
         }
