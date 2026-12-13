@@ -200,7 +200,11 @@ public enum ErrorCode {
     EXPENSE_AUTH_REQUIRED("AUTH_REQUIRED", 401),
 
     /**
-     * 费用登记：已登录，但没有所属团队负责人权限，不能确认、退回或更正费用（规格第 1、4 节）。
+     * 费用登记：已登录，但没有本次操作所需的身份（规格第 1、4 节「无操作权限返回 403」）。
+     *
+     * <p>确认、退回与更正费用需要所属团队负责人；提交登记还需要是该申请的登记人——
+     * 申请人本人（仍是有效成员），或接手该申请的所属团队负责人。可见但不是登记人的
+     * 团队负责人，与可见但没有确认权的普通成员一样得到本码，而不是按不可见处理。
      *
      * <p>code 为 {@code FORBIDDEN}，与通用码 {@link #FORBIDDEN}（code 为 {@code 403}）同状态码、
      * 不同 code：费用登记按规格第 4 节返回符号码，地基入口继续返回数字码。
@@ -211,7 +215,23 @@ public enum ErrorCode {
      * 费用登记：该算力申请没有费用登记，或费用登记超出查看范围，两者返回同一结果
      * （规格第 4 节，按不可见处理）。
      */
-    EXPENSE_NOT_FOUND("EXPENSE_NOT_FOUND", 404);
+    EXPENSE_NOT_FOUND("EXPENSE_NOT_FOUND", 404),
+
+    /**
+     * 费用登记：该算力申请已有费用登记（规格第 4 节对提交接口声明 409 EXPENSE_EXISTS）。
+     *
+     * <p>一笔申请至多一份登记：重复提交先于状态校验返回本码，读取与判定都按费用登记表的
+     * 「算力申请唯一」约束，写入时同一条唯一约束兜底并发重复。
+     */
+    EXPENSE_EXISTS("EXPENSE_EXISTS", 409),
+
+    /**
+     * 费用登记：算力申请当前状态不允许登记费用（规格第 4 节对提交接口声明 409 INVALID_TRANSITION）。
+     *
+     * <p>只有已批准的申请能进入待费用确认；待审批、待修改、已拒绝、已取消与已结算
+     * 都不接受新的登记。失败不改变申请状态、两级占用与预算流水。
+     */
+    EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409);
 
     private final String code;
     private final int httpStatus;

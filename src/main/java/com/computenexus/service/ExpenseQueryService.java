@@ -4,8 +4,10 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Expense;
 import com.computenexus.domain.ExpenseEvidence;
+import com.computenexus.domain.ExpenseItem;
 import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.ExpenseEvidenceView;
+import com.computenexus.dto.ExpenseItemView;
 import com.computenexus.mapper.ExpenseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,12 +52,30 @@ public class ExpenseQueryService {
         if (!applicationViewScope.canView(expense.getTeamId(), expense.getApplicantAccountId(), accountId)) {
             throw expenseNotFound();
         }
+        return detailOf(expense);
+    }
+
+    /**
+     * 按已读出的费用登记组装详情：明细与凭证都按登记顺序返回。
+     *
+     * <p>提交入口在同一事务内写入后回读本方法，使提交的 201 响应与读取接口的 200 响应同源，
+     * 不出现两处各拼一份字段的机会。
+     */
+    public ExpenseDetail detailOf(Expense expense) {
+        List<ExpenseItemView> items = expenseRepository.findItemsByExpenseId(expense.getId()).stream()
+                .map(this::toItemView)
+                .toList();
         List<ExpenseEvidenceView> evidences = expenseRepository.findEvidencesByExpenseId(expense.getId()).stream()
                 .map(this::toEvidenceView)
                 .toList();
         return new ExpenseDetail(expense.getId(), expense.getApplicationId(), expense.getRegistrarAccountId(),
                 expense.getRegistrarUsername(), expense.getCurrency(), expense.getActualAmount(),
-                expense.getStatus(), expense.getRecordedAt(), expense.isSimulatedBusinessData(), evidences);
+                expense.getStatus(), expense.getRecordedAt(), expense.isSimulatedBusinessData(),
+                items, evidences);
+    }
+
+    private ExpenseItemView toItemView(ExpenseItem item) {
+        return new ExpenseItemView(item.getId(), item.getName(), item.getAmount());
     }
 
     private ExpenseEvidenceView toEvidenceView(ExpenseEvidence evidence) {
