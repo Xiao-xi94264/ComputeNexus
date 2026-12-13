@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.util.Iterator;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 用户已确认的必须满足的条件：解析、校验与逐方案核对。
@@ -33,10 +32,6 @@ import java.util.Set;
  */
 public final class RecommendationConditions {
 
-    /** 已支持的条件字段；不在其中的字段一律拒绝，不静默忽略。 */
-    static final Set<String> SUPPORTED_FIELDS = Set.of(
-            "gpuCount", "maxTotalCost", "minGpuMemoryGb", "minCpu", "minMemory", "minStorage");
-
     private static final String NOT_OBJECT_MESSAGE = "必须满足的条件必须是 JSON 对象";
 
     private static final String UNSUPPORTED_FIELD_MESSAGE = "必须满足的条件暂不支持字段：";
@@ -51,13 +46,14 @@ public final class RecommendationConditions {
 
     /** 用户没有提出任何必须条件：全部可核实条件为空，不存在无法核实条件。 */
     public static final RecommendationConditions NONE =
-            new RecommendationConditions(null, null, null, null, null, null);
+            new RecommendationConditions(null, null, false, null, null, null);
 
     private final Integer gpuCount;
 
     private final BigDecimal maxTotalCost;
 
-    private final BigDecimal minGpuMemoryGb;
+    /** 是否提出了最低显存要求。显存无结构化字段，只能标记存在，不能比较。 */
+    private final boolean minGpuMemoryGbRequired;
 
     private final String minCpu;
 
@@ -65,11 +61,11 @@ public final class RecommendationConditions {
 
     private final String minStorage;
 
-    private RecommendationConditions(Integer gpuCount, BigDecimal maxTotalCost, BigDecimal minGpuMemoryGb,
+    private RecommendationConditions(Integer gpuCount, BigDecimal maxTotalCost, boolean minGpuMemoryGbRequired,
                                     String minCpu, String minMemory, String minStorage) {
         this.gpuCount = gpuCount;
         this.maxTotalCost = maxTotalCost;
-        this.minGpuMemoryGb = minGpuMemoryGb;
+        this.minGpuMemoryGbRequired = minGpuMemoryGbRequired;
         this.minCpu = minCpu;
         this.minMemory = minMemory;
         this.minStorage = minStorage;
@@ -93,7 +89,7 @@ public final class RecommendationConditions {
 
         Integer gpuCount = null;
         BigDecimal maxTotalCost = null;
-        BigDecimal minGpuMemoryGb = null;
+        boolean minGpuMemoryGbRequired = false;
         String minCpu = null;
         String minMemory = null;
         String minStorage = null;
@@ -103,9 +99,6 @@ public final class RecommendationConditions {
             Map.Entry<String, JsonNode> field = fields.next();
             String name = field.getKey();
             JsonNode value = field.getValue();
-            if (!SUPPORTED_FIELDS.contains(name)) {
-                throw invalid(UNSUPPORTED_FIELD_MESSAGE + name);
-            }
             // 显式 null 与未提供等价：用户没有就该条件给出要求。
             if (value == null || value.isNull()) {
                 continue;
@@ -113,7 +106,12 @@ public final class RecommendationConditions {
             switch (name) {
                 case "gpuCount" -> gpuCount = requireGpuCount(value);
                 case "maxTotalCost" -> maxTotalCost = requirePositiveAmount(value, MAX_TOTAL_COST_MESSAGE);
-                case "minGpuMemoryGb" -> minGpuMemoryGb = requirePositiveAmount(value, MIN_GPU_MEMORY_MESSAGE);
+                // 显存没有结构化字段，用户可能写 24 或「24GB」；两种写法都保留原条件，
+                // 匹配结果一律无法核实（见类注释），不因写法不同拒绝整单。
+                case "minGpuMemoryGb" -> {
+                    requireUnverifiableMemory(value);
+                    minGpuMemoryGbRequired = true;
+                }
                 case "minCpu" -> minCpu = requireText(value, "minCpu");
                 case "minMemory" -> minMemory = requireText(value, "minMemory");
                 case "minStorage" -> minStorage = requireText(value, "minStorage");
@@ -121,11 +119,12 @@ public final class RecommendationConditions {
             }
         }
 
-        if (gpuCount == null && maxTotalCost == null && minGpuMemoryGb == null
+        if (gpuCount == null && maxTotalCost == null && !minGpuMemoryGbRequired
                 && minCpu == null && minMemory == null && minStorage == null) {
             return NONE;
         }
-        return new RecommendationConditions(gpuCount, maxTotalCost, minGpuMemoryGb, minCpu, minMemory, minStorage);
+        return new RecommendationConditions(gpuCount, maxTotalCost, minGpuMemoryGbRequired,
+                minCpu, minMemory, minStorage);
     }
 
     /**
@@ -135,7 +134,7 @@ public final class RecommendationConditions {
      * 不把 UNDETERMINED 当作达标。
      */
     public boolean hasUnverifiableRequirement() {
-        return minGpuMemoryGb != null || minCpu != null || minMemory != null || minStorage != null;
+        return minGpuMemoryGbRequired || minCpu != null || minMemory != null || minStorage != null;
     }
 
     /**
@@ -162,13 +161,25 @@ public final class RecommendationConditions {
     }
 
     private boolean withinMaxTotalCost(CostEstimateResponse cost, String budgetCurrency) {
-        if (cost.currency() == null || budgetCurrency == null) {
-            return false;
+        // 与预算判断共用同一口径：同币种、预计总费用不超过上限；无法比较时按不满足处理。
+        return Boolean.TRUE.equals(BudgetEligibility.withinBudget(cost, maxTotalCost, budgetCurrency));
+    }
+
+    /**
+     * 无法核实的显存要求：接受数值（24）或带单位的文本（「24GB」），只校验写法是否成形。
+     * 两种写法都保留在请求原文里，匹配结果不做数值比较。
+     */
+    private static void requireUnverifiableMemory(JsonNode value) {
+        if (value.isNumber()) {
+            if (value.decimalValue().signum() > 0) {
+                return;
+            }
+            throw invalid(MIN_GPU_MEMORY_MESSAGE);
         }
-        if (!cost.currency().trim().equals(budgetCurrency.trim())) {
-            return false;
+        if (value.isTextual() && !value.textValue().isBlank()) {
+            return;
         }
-        return cost.estimatedTotalCost().compareTo(maxTotalCost) <= 0;
+        throw invalid(MIN_GPU_MEMORY_MESSAGE);
     }
 
     private static Integer requireGpuCount(JsonNode value) {

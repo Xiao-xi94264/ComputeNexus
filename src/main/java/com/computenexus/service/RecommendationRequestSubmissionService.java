@@ -99,12 +99,11 @@ public class RecommendationRequestSubmissionService {
      */
     @Transactional
     public long submit(RecommendationRequestSubmission submission, long accountId) {
-        String content = requireContent(submission == null ? null : submission.getContent());
-        RecommendationConditions conditions = RecommendationConditions.parse(
-                submission == null ? null : submission.getMustSatisfyConditions());
-        String conditionsJson = jsonWithin(submission == null ? null : submission.getMustSatisfyConditions(),
+        String content = requireContent(submission.getContent());
+        RecommendationConditions conditions = RecommendationConditions.parse(submission.getMustSatisfyConditions());
+        String conditionsJson = jsonWithin(submission.getMustSatisfyConditions(),
                 MAX_CONDITIONS_LENGTH, "必须满足的条件");
-        String preferencesJson = jsonWithin(submission == null ? null : submission.getSortPreferences(),
+        String preferencesJson = jsonWithin(submission.getSortPreferences(),
                 MAX_SORT_PREFERENCES_LENGTH, "排序偏好");
         ValidatedInput input = validateBudget(submission);
 
@@ -142,8 +141,8 @@ public class RecommendationRequestSubmissionService {
     /**
      * 按方案编号升序扫描全部方案，保留同时满足价格、费用、入口与必须条件的候选。
      *
-     * <p>费用估算复用 01、02 票的 {@link CostEstimateService}（按卡默认取方案卡数），
-     * 报价有效期按 {@link OfferQueryService#quoteStatus} 的同一时钟判定。
+     * <p>费用估算复用 01、02 票的 {@link CostEstimateService}（按卡默认取方案卡数）；
+     * 报价状态由该服务按 {@link OfferQueryService#quoteStatus} 的同一时钟判定。
      */
     private List<RecommendationResult> screen(ValidatedInput input, RecommendationConditions conditions,
                                               Instant recordedAt) {
@@ -214,9 +213,6 @@ public class RecommendationRequestSubmissionService {
      * 金额与币种都未提供时本票按待补充处理，因此返回空的预算输入。
      */
     private ValidatedInput validateBudget(RecommendationRequestSubmission submission) {
-        if (submission == null) {
-            return new ValidatedInput(null, null, null);
-        }
         BigDecimal amount = submission.getBudgetAmount();
         String currency = submission.getCurrency();
         if ((amount == null) != (currency == null)) {

@@ -45,7 +45,8 @@ import java.util.Map;
  * 经用户确认不影响默认排名资格。
  *
  * <p>预算筛选（05 票）使用本次输入的预算金额与币种：两者必须成对出现且金额大于 0，
- * 否则返回 {@link ErrorCode#INVALID_INPUT}。只比较同币种、有效报价且预计总费用完整
+ * 否则返回 {@link ErrorCode#INVALID_INPUT}。预算是否符合统一由 {@link BudgetEligibility}
+ * 判断（与 AI 推荐共用同一口径）：只比较同币种、有效报价且预计总费用完整
  * （{@code estimatedTotalCost} 非空，即报价有效且时长、用量、计费明细齐全）的方案，
  * 预计总费用小于或等于预算标记符合（{@code withinBudget=true}），超过预算标记不符合；
  * 缺费、待核验、历史报价或币种不同的方案保留原展示并省略该标记。不做汇率换算，

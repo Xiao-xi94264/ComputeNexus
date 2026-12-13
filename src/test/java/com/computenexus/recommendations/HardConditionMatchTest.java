@@ -194,6 +194,74 @@ class HardConditionMatchTest {
         assertThat(configData.path("recommendationResults")).isEmpty();
         assertThat(configData.path("mustSatisfyConditions")).isEqualTo(configuration);
         assertThat(resultCount(configData.path("requestId").asLong())).isZero();
+
+        // 显存要求允许用户按自由文本写法提交（如「24GB」）：不因写法拒绝整单，仍按无法核实处理。
+        JsonNode vramText = objectMapper.readTree("{\"minGpuMemoryGb\":\"24GB\"}");
+        HttpResponse<String> textResponse = post(submissionBody(vramText, 10, "250.00", "CNY"),
+                accounts.login(REQUESTER_USERNAME));
+        assertThat(textResponse.statusCode()).as("body=%s", textResponse.body()).isEqualTo(201);
+        assertThat(dataOf(textResponse).path("status").asText()).isEqualTo("NO_MATCH");
+        assertThat(dataOf(textResponse).path("mustSatisfyConditions")).isEqualTo(vramText);
+    }
+
+    @Test
+    void maxTotalCostConditionAppliesWithinRequestCurrency() throws Exception {
+        // 预算 1000.00 充足，但总费用上限 200.00：预计总费用 210.00 仍超出上限，不进入结果。
+        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+
+        JsonNode tooLow = objectMapper.readTree("{\"gpuCount\":2,\"maxTotalCost\":200.00}");
+        HttpResponse<String> rejected = post(submissionBody(tooLow, 10, "1000.00", "CNY"),
+                accounts.login(REQUESTER_USERNAME));
+        assertThat(rejected.statusCode()).as("body=%s", rejected.body()).isEqualTo(201);
+        assertThat(dataOf(rejected).path("status").asText()).isEqualTo("NO_MATCH");
+        assertThat(dataOf(rejected).path("recommendationResults")).isEmpty();
+
+        // 上限提高到恰好等于预计总费用：边界含等于，进入结果。
+        JsonNode equal = objectMapper.readTree("{\"gpuCount\":2,\"maxTotalCost\":210.00}");
+        HttpResponse<String> accepted = post(submissionBody(equal, 10, "1000.00", "CNY"),
+                accounts.login(REQUESTER_USERNAME));
+        assertThat(accepted.statusCode()).as("body=%s", accepted.body()).isEqualTo(201);
+        assertThat(dataOf(accepted).path("status").asText()).isEqualTo("MATCHED");
+        assertThat(dataOf(accepted).path("recommendationResults")).hasSize(1);
+    }
+
+    @Test
+    void missingInputIsReportedBeforeUnverifiableCondition() throws Exception {
+        // 缺租用时长且含无法核实的显存要求：输入完整性优先，按待补充保存（规格第 2 节）。
+        // 补答时长后由 04 票重新判断，此时无法核实条件仍不产生达标候选。
+        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        JsonNode conditions = objectMapper.readTree("{\"gpuCount\":2,\"minGpuMemoryGb\":24}");
+        HttpResponse<String> response = post("""
+                {"content":"为训练任务选两台 4090","mustSatisfyConditions":{"gpuCount":2,"minGpuMemoryGb":24},
+                 "budgetAmount":250.00,"currency":"CNY"}""", accounts.login(REQUESTER_USERNAME));
+
+        assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(201);
+        JsonNode data = dataOf(response);
+        assertThat(data.path("status").asText()).isEqualTo("PENDING_INPUT");
+        assertThat(data.path("recommendationResults")).isEmpty();
+        assertThat(data.path("mustSatisfyConditions")).isEqualTo(conditions);
+        assertThat(resultCount(data.path("requestId").asLong())).isZero();
+    }
+
+    @Test
+    void savedResultKeepsSnapshotWhenEntryLaterBecomesInvalid() throws Exception {
+        OfferRow offer = insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(),
+                "CONFIRMED_AVAILABLE");
+        JsonNode data = dataOf(post(submissionBody(null, 10, "250.00", "CNY"),
+                accounts.login(REQUESTER_USERNAME)));
+        long requestId = data.path("requestId").asLong();
+        assertThat(data.path("recommendationResults").get(0).path("rentalEntryUrl").asText())
+                .isEqualTo(offer.entryUrl());
+
+        // 入口在筛选后被确认失效：回查仍返回当次保存的结果，但不给出可跳转地址。
+        jdbcTemplate.update("UPDATE offer SET entry_status = 'CONFIRMED_INVALID' WHERE id = ?", offer.id());
+        JsonNode readBack = objectMapper.readTree(get(PATH + "/" + requestId,
+                accounts.login(REQUESTER_USERNAME)).body()).path("data");
+        assertThat(readBack.path("status").asText()).isEqualTo("MATCHED");
+        assertThat(readBack.path("recommendationResults")).hasSize(1);
+        assertThat(readBack.path("recommendationResults").get(0).path("entryStatus").asText())
+                .isEqualTo("CONFIRMED_INVALID");
+        assertThat(readBack.path("recommendationResults").get(0).path("rentalEntryUrl").isMissingNode()).isTrue();
     }
 
     @Test
