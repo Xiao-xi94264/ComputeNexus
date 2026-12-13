@@ -181,6 +181,26 @@ public class ComputeApplicationRepository {
                 .addValue("approvedAmount", approvedAmount));
     }
 
+    /**
+     * 追加预算批准：在仍可追加的状态下把批准金额增加本次差额，状态本身不变。
+     *
+     * <p>谓词限定为已批准或待费用确认（规格 2.2 允许追加的两个状态），已取消与已结算因此
+     * 不会被补记额度；影响行数为 0 表示申请在等待预算锁期间改变了状态。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int increaseApprovedAmount(long applicationId, BigDecimal supplementalAmount) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET approved_amount = approved_amount + :supplementalAmount
+                WHERE id = :applicationId AND status IN (:approvedStatus, :pendingExpenseStatus)
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("supplementalAmount", supplementalAmount)
+                .addValue("approvedStatus", ComputeApplicationStatus.APPROVED.name())
+                .addValue("pendingExpenseStatus", ComputeApplicationStatus.PENDING_EXPENSE_CONFIRMATION.name()));
+    }
+
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
                                 Long applicantAccountId, MapSqlParameterSource params) {
         StringBuilder clause = new StringBuilder(" WHERE a.team_id = :teamId");

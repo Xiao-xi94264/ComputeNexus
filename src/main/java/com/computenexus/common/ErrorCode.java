@@ -193,6 +193,18 @@ public enum ErrorCode {
     INSUFFICIENT_BUDGET("INSUFFICIENT_BUDGET", 409),
 
     /**
+     * 申请变更：同一算力申请已有待审批的变更（规格第 4 节 changes 接口列出本码）。
+     *
+     * <p>一次申请至多一项待审批变更（规格第 5 节），避免共用批准额度的两项变更各自获批。
+     * 判定先查后写，并由 {@code application_change.pending_application_id} 的唯一约束兜底
+     * 并发提交：先写入的一项成功，第二项（含同时到达）返回本码且不落库。
+     */
+    CHANGE_PENDING("CHANGE_PENDING", 409),
+
+    /** 申请变更：指定编号的变更不存在，或不属于路径上的算力申请（规格第 4 节）。 */
+    CHANGE_NOT_FOUND("CHANGE_NOT_FOUND", 404),
+
+    /**
      * 算力申请：已批准申请的取消请求遇到已发生租借的业务记录（规格第 2.1、4 节）。
      *
      * <p>判定以库内业务记录为准：该申请已有费用登记，或申请状态已过已批准（待费用确认、

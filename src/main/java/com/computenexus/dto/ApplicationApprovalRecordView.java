@@ -9,8 +9,8 @@ import java.time.Instant;
 /**
  * 审批记录视图：批准、退回、拒绝、取消共用的操作历史单行。
  *
- * <p>批准金额只在批准动作有值，其余动作省略；申请变更关联编号随 04 票接线，
- * 本票的申请审批恒为空并省略。
+ * <p>批准金额只在批准动作有值，其余动作省略；申请变更关联编号只在处理申请变更时出现，
+ * 申请本身的审批省略该字段。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ApplicationApprovalRecordView(
