@@ -49,11 +49,16 @@ class ApplicationSubmissionTest {
 
     private static final String TEAM_B_NAME = "提交团队B";
 
-    /** 报价核验时间：库内固定值，快照与详情响应都按它断言。 */
-    private static final LocalDateTime VERIFIED_AT = LocalDateTime.of(2026, 12, 12, 8, 0);
+    /**
+     * 报价核验时间：按运行时刻派生，快照与详情响应都按它断言。
+     *
+     * <p>原先为固定日期，到期时间在票面完成后的某个日期之后即成为历史报价，使夹具与全量测试
+     * 在未来某天必然转红；改为按运行时刻派生后夹具与运行日无关（04 票发现并修正）。
+     */
+    private static final LocalDateTime VERIFIED_AT = LocalDateTime.now().minusDays(1).withNano(0);
 
-    /** 报价到期时间：晚于测试运行时刻，保证提交时报价有效。 */
-    private static final LocalDateTime EXPIRES_AT = LocalDateTime.of(2026, 12, 13, 8, 0);
+    /** 报价到期时间：晚于测试运行时刻，保证提交与重提时报价有效。 */
+    private static final LocalDateTime EXPIRES_AT = LocalDateTime.now().plusDays(7).withNano(0);
 
     @LocalServerPort
     private int port;
