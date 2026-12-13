@@ -32,6 +32,7 @@ public class ExpenseRepository {
 
     private static final String SELECT_WITH_SCOPE_AND_DISPLAY_COLUMNS = """
             SELECT e.id, e.application_id, e.registrar_account_id, e.currency, e.actual_amount, e.status,
+                   e.original_registrar_account_id,
                    e.return_reason, e.confirmed_by_account_id, e.operation_no, e.confirmed_at, e.released_amount,
                    e.recorded_at,
                    a.team_id,
@@ -114,9 +115,11 @@ public class ExpenseRepository {
     public long insert(Expense expense) {
         return insertReturningId("""
                 INSERT INTO expense
-                    (application_id, registrar_account_id, currency, actual_amount, status, recorded_at)
+                    (application_id, registrar_account_id, original_registrar_account_id,
+                     currency, actual_amount, status, recorded_at)
                 VALUES
-                    (:applicationId, :registrarAccountId, :currency, :actualAmount, :status, :recordedAt)
+                    (:applicationId, :registrarAccountId, :registrarAccountId,
+                     :currency, :actualAmount, :status, :recordedAt)
                 """, new MapSqlParameterSource()
                 .addValue("applicationId", expense.getApplicationId())
                 .addValue("registrarAccountId", expense.getRegistrarAccountId())
@@ -264,6 +267,7 @@ public class ExpenseRepository {
         expense.setId(rs.getLong("id"));
         expense.setApplicationId(rs.getLong("application_id"));
         expense.setRegistrarAccountId(rs.getLong("registrar_account_id"));
+        expense.setOriginalRegistrarAccountId(rs.getObject("original_registrar_account_id", Long.class));
         expense.setCurrency(rs.getString("currency"));
         expense.setActualAmount(rs.getBigDecimal("actual_amount"));
         expense.setStatus(ExpenseStatus.valueOf(rs.getString("status")));

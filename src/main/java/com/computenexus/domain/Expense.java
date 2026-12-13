@@ -9,8 +9,8 @@ import java.time.Instant;
 /**
  * 费用登记（Spring Data JDBC 实体）：在已批准的算力申请下登记的实际租赁费用。
  *
- * <p>一笔算力申请至多一份费用登记，登记人初始等于该申请的申请人，负责人接手离队成员的登记时改写，
- * 因此登记人与算力申请的原申请人分成两处记录。
+ * <p>一笔算力申请至多一份费用登记。原登记人是首次提交费用的账号，登记人是最近一次提交或重提的账号。
+ * 申请人始终由算力申请记录提供。
  *
  * <p>所属团队、所属项目与申请人来自算力申请，读取时联表取得，不是本表的列：
  * 团队与项目归属只在算力申请上保存一份，避免两处漂移。登记人用户名与所属团队的
@@ -26,6 +26,9 @@ public class Expense {
 
     /** 登记人：提交或重提这笔费用登记的用户。 */
     private Long registrarAccountId;
+
+    /** 原登记人：首次提交这笔费用登记的用户；无法确认的历史登记为空。 */
+    private Long originalRegistrarAccountId;
 
     /** 金额币种，沿用所属团队预算的币种。 */
     private String currency;
@@ -92,6 +95,14 @@ public class Expense {
 
     public void setRegistrarAccountId(Long registrarAccountId) {
         this.registrarAccountId = registrarAccountId;
+    }
+
+    public Long getOriginalRegistrarAccountId() {
+        return originalRegistrarAccountId;
+    }
+
+    public void setOriginalRegistrarAccountId(Long originalRegistrarAccountId) {
+        this.originalRegistrarAccountId = originalRegistrarAccountId;
     }
 
     public String getCurrency() {
