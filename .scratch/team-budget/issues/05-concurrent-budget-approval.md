@@ -95,4 +95,5 @@ Blocked by: foundation/06, compute-applications/05
    金额、自审标记与两级额度查询接口的核对；复用 `support/AccountSessionFixture` 去掉重复的
    注册/登录；删除未使用的方案序号机制。审查未要求改生产代码。
 4. 复测：`mvn -o clean verify` **270 项测试，0 失败，0 错误，BUILD SUCCESS**（基线 268 + 本票 2）。
-   本类连续 4 次运行均 2/2 通过（含修订前 1 次）。
+   本类累计 7 次运行全部 2/2 通过：修订前 2 次（单类 1 次 + 全量 `verify` 1 次），修订后连续
+   5 次（单类 4 次 + 全量 `verify` 1 次）。
