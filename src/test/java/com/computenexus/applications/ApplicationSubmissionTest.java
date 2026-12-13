@@ -52,8 +52,8 @@ class ApplicationSubmissionTest {
     /** 报价核验时间：库内固定值，快照与详情响应都按它断言。 */
     private static final LocalDateTime VERIFIED_AT = LocalDateTime.of(2026, 12, 12, 8, 0);
 
-    /** 报价到期时间：晚于测试运行时刻，保证提交时报价有效。 */
-    private static final LocalDateTime EXPIRES_AT = LocalDateTime.of(2026, 12, 13, 8, 0);
+    /** 报价到期时间：取远期固定值，避免夹具随日期推移过期；核验时间仍按库内固定值断言。 */
+    private static final LocalDateTime EXPIRES_AT = LocalDateTime.of(2030, 12, 31, 8, 0);
 
     @LocalServerPort
     private int port;

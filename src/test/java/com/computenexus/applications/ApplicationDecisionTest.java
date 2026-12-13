@@ -51,8 +51,8 @@ class ApplicationDecisionTest {
     /** 报价核验时间：库内固定值，提交夹具按它断言。 */
     private static final LocalDateTime VERIFIED_AT = LocalDateTime.of(2026, 12, 12, 8, 0);
 
-    /** 报价到期时间：晚于测试运行时刻，保证提交时报价有效。 */
-    private static final LocalDateTime EXPIRES_AT = LocalDateTime.of(2026, 12, 13, 8, 0);
+    /** 报价到期时间：取远期固定值，避免夹具随日期推移过期；核验时间仍按库内固定值断言。 */
+    private static final LocalDateTime EXPIRES_AT = LocalDateTime.of(2030, 12, 31, 8, 0);
 
     @LocalServerPort
     private int port;
@@ -115,6 +115,8 @@ class ApplicationDecisionTest {
 
     @AfterEach
     void cleanTables() {
+        // 预算流水同时引用团队、项目与算力申请：批准接线后会写入，清理须先于被引用表。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM approval_record");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");
@@ -229,9 +231,8 @@ class ApplicationDecisionTest {
         assertError(post(decisionPath(applicationId), decisionBody("REJECT", "无关账号拒绝"), login(UNJOINED_USERNAME)),
                 404, "APPLICATION_NOT_FOUND");
 
-        // 动作取值：APPROVE 与 RETURN 属 7-4、7-5 的分支，本票返回 422 不触碰状态。
-        assertError(post(decisionPath(applicationId), decisionBody("APPROVE", null), login(OWNER_A_USERNAME)),
-                422, "INVALID_INPUT");
+        // 动作取值：RETURN 属 7-4 的分支，本票返回 422 不触碰状态；APPROVE 已由 7-5 接线，
+        // 本用例不再以它做失败夹具（批准主路径与重复批准由 ApplicationApprovalTest 覆盖）。
         assertError(post(decisionPath(applicationId), decisionBody("RETURN", null), login(OWNER_A_USERNAME)),
                 422, "INVALID_INPUT");
         // 未知动作与缺失动作：422。

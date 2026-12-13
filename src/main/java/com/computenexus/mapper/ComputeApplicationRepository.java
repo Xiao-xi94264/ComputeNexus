@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -132,6 +133,25 @@ public class ComputeApplicationRepository {
                 .addValue("applicationId", applicationId)
                 .addValue("expected", expected.name())
                 .addValue("target", target.name()));
+    }
+
+    /**
+     * 批准：只有当前状态仍为待审批时才写入已批准状态与批准金额，影响行数为 0 表示状态已在
+     * 并发中改变（含重复批准）。状态谓词与批准金额同一语句写入，避免出现「已批准但未记金额」
+     * 或两次批准都写入的半条记录；调用方须在同一事务内完成预算占用与流水。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int approveIfPending(long applicationId, BigDecimal approvedAmount) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET status = :target, approved_amount = :approvedAmount
+                WHERE id = :applicationId AND status = :expected
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("expected", ComputeApplicationStatus.PENDING_APPROVAL.name())
+                .addValue("target", ComputeApplicationStatus.APPROVED.name())
+                .addValue("approvedAmount", approvedAmount));
     }
 
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
