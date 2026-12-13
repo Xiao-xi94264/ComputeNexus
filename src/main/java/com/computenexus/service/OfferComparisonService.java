@@ -14,6 +14,7 @@ import com.computenexus.dto.PriceRankingGroup;
 import com.computenexus.dto.RequirementMatchView;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -21,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 方案对比：一次请求并排展示去重后的方案配置、费用结果与默认价格排名。
+ * 方案对比：一次请求并排展示去重后的方案配置、费用结果、默认价格排名与预算符合标记。
  *
  * <p>公开接口，不判断调用者身份。方案读取、编号校验与报价状态判定复用
  * {@link OfferQueryService} 与 {@link CostEstimateService} 的公开读路径，
@@ -43,7 +44,12 @@ import java.util.Map;
  * 用户明确的配套要求匹配结果一律无法判定，无法判定不计达标也不计不达标，
  * 经用户确认不影响默认排名资格。
  *
- * <p>预算筛选由 05 票在同一响应上扩展，本服务不输出预算结果。
+ * <p>预算筛选（05 票）使用本次输入的预算金额与币种：两者必须成对出现且金额大于 0，
+ * 否则返回 {@link ErrorCode#INVALID_INPUT}。只比较同币种、有效报价且预计总费用完整
+ * （{@code estimatedTotalCost} 非空，即报价有效且时长、用量、计费明细齐全）的方案，
+ * 预计总费用小于或等于预算标记符合（{@code withinBudget=true}），超过预算标记不符合；
+ * 缺费、待核验、历史报价或币种不同的方案保留原展示并省略该标记。不做汇率换算，
+ * 不读取团队预算。配套要求匹配结果为 UNDETERMINED 不影响预算筛选资格（已确认口径）。
  */
 @Service
 public class OfferComparisonService {
@@ -55,6 +61,12 @@ public class OfferComparisonService {
 
     private static final String TOO_MANY_OFFERS_MESSAGE = "一次对比至多 20 条方案编号";
 
+    private static final String BUDGET_PAIR_MESSAGE = "预算金额与币种必须同时提供";
+
+    private static final String BUDGET_AMOUNT_MESSAGE = "预算金额必须大于 0";
+
+    private static final String BUDGET_CURRENCY_MESSAGE = "预算币种不能为空白";
+
     private final OfferQueryService offerQueryService;
 
     private final CostEstimateService costEstimateService;
@@ -65,11 +77,12 @@ public class OfferComparisonService {
     }
 
     /**
-     * 对比指定方案：校验数量、去重并逐条组装配置、匹配结果与费用结果。
+     * 对比指定方案：校验数量、去重并逐条组装配置、匹配结果、费用结果和预算符合标记，并计算分组价格排名。
      *
      * @param request 对比请求，编号列表必填
-     * @throws BizException 编号列表为空或超过 20 条返回 {@link ErrorCode#INVALID_INPUT}；
-     *                      单个编号非法或不存在的错误码与费用估算一致（404 / OFFER_NOT_FOUND 等）
+     * @throws BizException 编号列表为空或超过 20 条、预算金额与币种不成对、金额非正或
+     *                      币种空白返回 {@link ErrorCode#INVALID_INPUT}；单个编号非法或
+     *                      不存在的错误码与费用估算一致（404 / OFFER_NOT_FOUND 等）
      */
     public OfferComparisonResponse compare(OfferComparisonRequest request) {
         List<String> offerIds = request == null ? null : request.getOfferIds();
@@ -80,6 +93,7 @@ public class OfferComparisonService {
         if (offerIds.size() > MAX_COMPARISON_SIZE) {
             throw new BizException(ErrorCode.INVALID_INPUT, TOO_MANY_OFFERS_MESSAGE);
         }
+        BigDecimal budgetAmount = validateBudget(request);
 
         // 按解析后的编号去重，保持首次出现的顺序；非法编号在解析时即拒绝。
         Map<Long, String> uniqueIds = new LinkedHashMap<>();
@@ -94,7 +108,7 @@ public class OfferComparisonService {
 
         List<OfferComparisonItem> items = new ArrayList<>();
         for (Long id : uniqueIds.keySet()) {
-            items.add(toComparisonItem(id, request.getRequiredConditions(), costRequest));
+            items.add(toComparisonItem(id, request, costRequest, budgetAmount));
         }
         return new OfferComparisonResponse(items, priceRankings(items));
     }
@@ -140,14 +154,53 @@ public class OfferComparisonService {
     private record GroupKey(String gpuModelName, int gpuCount, String currency) {
     }
 
-    private OfferComparisonItem toComparisonItem(long offerId, OfferComparisonRequest.RequiredConditions conditions,
-                                                 CostEstimateRequest costRequest) {
+    private OfferComparisonItem toComparisonItem(long offerId, OfferComparisonRequest request,
+                                                 CostEstimateRequest costRequest, BigDecimal budgetAmount) {
         // 复用费用估算入口：编号非法、方案不存在、非法用量的错误码与 01、02 票完全一致。
         CostEstimateResponse cost = costEstimateService.estimate(String.valueOf(offerId), costRequest);
         Offer offer = offerQueryService.getPublicOffer(String.valueOf(offerId));
         return new OfferComparisonItem(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getEntryStatus(),
-                offerQueryService.publicRentalEntryUrl(offer), requirementMatches(conditions), cost);
+                offerQueryService.publicRentalEntryUrl(offer), requirementMatches(request.getRequiredConditions()),
+                cost, withinBudget(cost, budgetAmount, request.getBudgetCurrency()));
+    }
+
+    /**
+     * 预算入参校验（已确认口径）：金额与币种必须成对出现，金额大于 0，币种非空白。
+     * 未提供任何预算入参时返回 {@code null}，本次对比不做预算筛选。
+     */
+    private BigDecimal validateBudget(OfferComparisonRequest request) {
+        BigDecimal budgetAmount = request.getBudgetAmount();
+        String budgetCurrency = request.getBudgetCurrency();
+        if ((budgetAmount == null) != (budgetCurrency == null)) {
+            throw new BizException(ErrorCode.INVALID_INPUT, BUDGET_PAIR_MESSAGE);
+        }
+        if (budgetAmount == null) {
+            return null;
+        }
+        if (budgetAmount.signum() <= 0) {
+            throw new BizException(ErrorCode.INVALID_INPUT, BUDGET_AMOUNT_MESSAGE);
+        }
+        if (budgetCurrency.isBlank()) {
+            throw new BizException(ErrorCode.INVALID_INPUT, BUDGET_CURRENCY_MESSAGE);
+        }
+        return budgetAmount;
+    }
+
+    /**
+     * 预算符合判断：只比较同币种且预计总费用完整（报价有效、时长用量计费明细齐全）
+     * 的方案；预计总费用小于或等于预算为符合，超过为不符合。缺费、待核验、历史报价
+     * 或币种不同的方案返回 {@code null}，响应省略该标记。不做汇率换算。
+     * 币种按规格「同币种」口径取去除首尾空白后的精确相等，不做大小写或换算归一。
+     */
+    private Boolean withinBudget(CostEstimateResponse cost, BigDecimal budgetAmount, String budgetCurrency) {
+        if (budgetAmount == null || cost.estimatedTotalCost() == null || cost.currency() == null) {
+            return null;
+        }
+        if (!cost.currency().trim().equals(budgetCurrency.trim())) {
+            return null;
+        }
+        return cost.estimatedTotalCost().compareTo(budgetAmount) <= 0;
     }
 
     /**
