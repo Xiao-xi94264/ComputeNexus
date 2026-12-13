@@ -2,9 +2,11 @@ package com.computenexus.mapper;
 
 import com.computenexus.domain.Expense;
 import com.computenexus.domain.ExpenseEvidence;
+import com.computenexus.domain.ExpenseItem;
 import com.computenexus.domain.ExpenseStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 
 import java.sql.ResultSet;
@@ -14,13 +16,14 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 费用登记只读仓储。
+ * 费用登记仓储：登记、费用明细与费用凭证三张表的读写。
  *
  * <p>读取边界需要所属团队与申请人，展示需要登记人用户名与模拟业务数据标记，
  * 因此使用联查算力申请、账号与团队的显式 SQL，而不是派生查询。
- * 写入（登记、重提、确认、更正）留给随后的票。
+ * 写入只覆盖本票的登记主路径：一份登记、若干明细与凭证；退回重提、确认与更正
+ * 由随后的票在同一套表上追加。
  *
- * <p>凭证按编号升序返回，使同一份登记的多张凭证顺序稳定可复现。
+ * <p>明细与凭证都按编号升序返回，使同一份登记的多项费用与多张凭证顺序稳定可复现。
  */
 @Component
 public class ExpenseRepository {
@@ -61,6 +64,18 @@ public class ExpenseRepository {
     }
 
     /**
+     * 按登记顺序读取一份费用登记下的全部费用明细。
+     */
+    public List<ExpenseItem> findItemsByExpenseId(long expenseId) {
+        return jdbcTemplate.query("""
+                SELECT id, expense_id, name, amount
+                FROM expense_item
+                WHERE expense_id = :expenseId
+                ORDER BY id
+                """, new MapSqlParameterSource("expenseId", expenseId), this::mapItem);
+    }
+
+    /**
      * 按登记顺序读取一份费用登记下的全部凭证。
      */
     public List<ExpenseEvidence> findEvidencesByExpenseId(long expenseId) {
@@ -70,6 +85,83 @@ public class ExpenseRepository {
                 WHERE expense_id = :expenseId
                 ORDER BY id
                 """, new MapSqlParameterSource("expenseId", expenseId), this::mapEvidence);
+    }
+
+    /**
+     * 该算力申请是否已有费用登记。
+     *
+     * <p>登记入口在写入前用它给出 409 {@code EXPENSE_EXISTS}；并发写入仍由
+     * {@code uk_expense_application} 唯一约束兜底。
+     */
+    public boolean existsByApplicationId(long applicationId) {
+        Long count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM expense WHERE application_id = :applicationId",
+                new MapSqlParameterSource("applicationId", applicationId), Long.class);
+        return count != null && count > 0;
+    }
+
+    /**
+     * 写入一份费用登记并取回编号。
+     *
+     * <p>币种、状态与记录时间由调用者按登记口径确定，不设默认值。
+     * 同一申请已有登记时数据库唯一约束拒绝写入，调用方据此返回 {@code EXPENSE_EXISTS}。
+     *
+     * @return 费用登记主键
+     */
+    public long insert(Expense expense) {
+        return insertReturningId("""
+                INSERT INTO expense
+                    (application_id, registrar_account_id, currency, actual_amount, status, recorded_at)
+                VALUES
+                    (:applicationId, :registrarAccountId, :currency, :actualAmount, :status, :recordedAt)
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", expense.getApplicationId())
+                .addValue("registrarAccountId", expense.getRegistrarAccountId())
+                .addValue("currency", expense.getCurrency())
+                .addValue("actualAmount", expense.getActualAmount())
+                .addValue("status", expense.getStatus() == null ? null : expense.getStatus().name())
+                .addValue("recordedAt", expense.getRecordedAt() == null
+                        ? null : Timestamp.from(expense.getRecordedAt())));
+    }
+
+    /**
+     * 写入一条费用明细并取回编号。
+     *
+     * @return 费用明细主键
+     */
+    public long insertItem(ExpenseItem item) {
+        return insertReturningId("""
+                INSERT INTO expense_item (expense_id, name, amount)
+                VALUES (:expenseId, :name, :amount)
+                """, new MapSqlParameterSource()
+                .addValue("expenseId", item.getExpenseId())
+                .addValue("name", item.getName())
+                .addValue("amount", item.getAmount()));
+    }
+
+    /**
+     * 写入一张费用凭证并取回编号。
+     *
+     * @return 费用凭证主键
+     */
+    public long insertEvidence(ExpenseEvidence evidence) {
+        return insertReturningId("""
+                INSERT INTO expense_evidence (expense_id, evidence_url, recorded_at)
+                VALUES (:expenseId, :evidenceUrl, :recordedAt)
+                """, new MapSqlParameterSource()
+                .addValue("expenseId", evidence.getExpenseId())
+                .addValue("evidenceUrl", evidence.getEvidenceUrl())
+                .addValue("recordedAt", evidence.getRecordedAt() == null
+                        ? null : Timestamp.from(evidence.getRecordedAt())));
+    }
+
+    /**
+     * 写入一行并取回自增主键。三处写入共用同一段取键样板，避免逐份复制。
+     */
+    private long insertReturningId(String sql, MapSqlParameterSource params) {
+        GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(sql, params, keyHolder);
+        return keyHolder.getKey().longValue();
     }
 
     private Optional<Expense> findOne(String sql, MapSqlParameterSource params) {
@@ -91,6 +183,15 @@ public class ExpenseRepository {
         expense.setRegistrarUsername(rs.getString("registrar_username"));
         expense.setSimulatedBusinessData(rs.getBoolean("simulated_business_data"));
         return expense;
+    }
+
+    private ExpenseItem mapItem(ResultSet rs, int rowNum) throws SQLException {
+        ExpenseItem item = new ExpenseItem();
+        item.setId(rs.getLong("id"));
+        item.setExpenseId(rs.getLong("expense_id"));
+        item.setName(rs.getString("name"));
+        item.setAmount(rs.getBigDecimal("amount"));
+        return item;
     }
 
     private ExpenseEvidence mapEvidence(ResultSet rs, int rowNum) throws SQLException {
