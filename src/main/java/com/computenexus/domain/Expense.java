@@ -27,7 +27,7 @@ public class Expense {
     /** 登记人：提交或重提这笔费用登记的用户。 */
     private Long registrarAccountId;
 
-    /** 原登记人：首次提交这笔费用登记的用户。 */
+    /** 原登记人：首次提交这笔费用登记的用户；无法确认的历史登记为空。 */
     private Long originalRegistrarAccountId;
 
     /** 金额币种，沿用所属团队预算的币种。 */
