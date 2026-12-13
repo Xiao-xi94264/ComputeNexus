@@ -176,6 +176,14 @@ public enum ErrorCode {
     APPLICATION_INVALID_INPUT("INVALID_INPUT", 422),
 
     /**
+     * 算力申请：状态流转不被允许（规格第 4 节对 decisions 接口声明 409 INVALID_TRANSITION）。
+     *
+     * <p>批准、退回、拒绝共用同一状态校验：只有待审批的申请能被流转；已拒绝、已取消、
+     * 已结算为终态，对终态的任何审批动作（含重复拒绝）都返回本码，失败不改变状态或预算。
+     */
+    APPLICATION_INVALID_TRANSITION("INVALID_TRANSITION", 409),
+
+    /**
      * 费用登记：未登录或会话无效（规格第 4 节）。
      *
      * <p>与其他功能各自独立的同码常量一致：一个功能的错误码调整不应改变另一个功能的接口契约。

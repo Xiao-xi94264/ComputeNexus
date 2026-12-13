@@ -9,6 +9,7 @@ import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.mapper.ApplicationApprovalRecordRepository;
 import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.ComputeApplicationRepository;
 import com.computenexus.mapper.TeamRepository;
@@ -34,17 +35,15 @@ public class ComputeApplicationQueryService {
 
     private static final String PROJECT_ID_MESSAGE = "项目编号必须是正整数";
 
-    private static final String APPLICATION_ID_MESSAGE = "算力申请编号必须是正整数";
-
     private static final String STATUS_MESSAGE = "状态取值不合法";
 
     private static final String TEAM_SCOPE_REQUIRED_MESSAGE = "需要所属团队的负责人或有效成员权限";
 
-    private static final String APPLICATION_NOT_FOUND_MESSAGE = "算力申请不存在";
-
     private final ComputeApplicationRepository computeApplicationRepository;
 
     private final ApplicationSnapshotRepository applicationSnapshotRepository;
+
+    private final ApplicationApprovalRecordRepository applicationApprovalRecordRepository;
 
     private final TeamRepository teamRepository;
 
@@ -52,16 +51,22 @@ public class ComputeApplicationQueryService {
 
     private final ApplicationViewScope applicationViewScope;
 
+    private final ApplicationRequestParser requestParser;
+
     public ComputeApplicationQueryService(ComputeApplicationRepository computeApplicationRepository,
                                           ApplicationSnapshotRepository applicationSnapshotRepository,
+                                          ApplicationApprovalRecordRepository applicationApprovalRecordRepository,
                                           TeamRepository teamRepository,
                                           PermissionService permissionService,
-                                          ApplicationViewScope applicationViewScope) {
+                                          ApplicationViewScope applicationViewScope,
+                                          ApplicationRequestParser requestParser) {
         this.computeApplicationRepository = computeApplicationRepository;
         this.applicationSnapshotRepository = applicationSnapshotRepository;
+        this.applicationApprovalRecordRepository = applicationApprovalRecordRepository;
         this.teamRepository = teamRepository;
         this.permissionService = permissionService;
         this.applicationViewScope = applicationViewScope;
+        this.requestParser = requestParser;
     }
 
     /**
@@ -123,15 +128,16 @@ public class ComputeApplicationQueryService {
      * @throws BizException 申请不存在或超出查看范围时返回 {@link ErrorCode#APPLICATION_NOT_FOUND}
      */
     public ApplicationDetail getApplication(String applicationIdRaw, long accountId) {
-        long applicationId = parseApplicationId(applicationIdRaw);
+        long applicationId = requestParser.applicationId(applicationIdRaw);
         ComputeApplication application = computeApplicationRepository.findById(applicationId)
-                .orElseThrow(this::applicationNotFound);
+                .orElseThrow(requestParser::applicationNotFound);
         if (!applicationViewScope.canView(application, accountId)) {
-            throw applicationNotFound();
+            throw requestParser.applicationNotFound();
         }
         ApplicationSnapshot snapshot = applicationSnapshotRepository.findLatestByApplicationId(applicationId)
                 .orElse(null);
-        return toDetail(application, snapshot);
+        return ApplicationDetail.from(application, snapshot,
+                applicationApprovalRecordRepository.findByApplicationId(applicationId));
     }
 
     private ApplicationListItem toListItem(ComputeApplication application) {
@@ -139,21 +145,6 @@ public class ComputeApplicationQueryService {
                 application.getProjectName(), application.getApplicantAccountId(),
                 application.getApplicantUsername(), application.getStatus(),
                 application.getRequestedAmount(), application.getCurrency(), application.getRecordedAt());
-    }
-
-    private ApplicationDetail toDetail(ComputeApplication application, ApplicationSnapshot snapshot) {
-        return ApplicationDetail.from(application, snapshot);
-    }
-
-    /**
-     * 申请编号非法与申请不存在返回同一结果：编号格式不影响调用方能否据响应判断记录是否存在。
-     */
-    private long parseApplicationId(String raw) {
-        try {
-            return parsePositiveNumber(raw, APPLICATION_ID_MESSAGE);
-        } catch (BizException e) {
-            throw applicationNotFound();
-        }
     }
 
     private long parsePositiveNumber(String raw, String message) {
@@ -181,10 +172,6 @@ public class ComputeApplicationQueryService {
         } catch (IllegalArgumentException e) {
             throw invalidInput(STATUS_MESSAGE);
         }
-    }
-
-    private BizException applicationNotFound() {
-        return new BizException(ErrorCode.APPLICATION_NOT_FOUND, APPLICATION_NOT_FOUND_MESSAGE);
     }
 
     private BizException invalidInput(String message) {

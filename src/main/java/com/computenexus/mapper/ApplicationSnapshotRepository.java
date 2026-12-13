@@ -69,6 +69,16 @@ public class ApplicationSnapshotRepository {
         return snapshots.stream().findFirst();
     }
 
+    /**
+     * 取该申请当前的修订序号上限；尚无快照时返回 0，供重提计算下一版序号。
+     */
+    public int findMaxRevision(long applicationId) {
+        Integer maxRevision = jdbcTemplate.queryForObject(
+                "SELECT MAX(revision) FROM application_snapshot WHERE application_id = :applicationId",
+                new MapSqlParameterSource("applicationId", applicationId), Integer.class);
+        return maxRevision == null ? 0 : maxRevision;
+    }
+
     private MapSqlParameterSource parameterSource(ApplicationSnapshot snapshot) {
         return new MapSqlParameterSource()
                 .addValue("applicationId", snapshot.getApplicationId())

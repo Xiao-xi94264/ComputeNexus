@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -20,7 +21,7 @@ import java.util.Optional;
  * 因此使用显式 SQL 而不是派生的查询方法。
  *
  * <p>列表排序固定为记录时间倒序、同时间按编号倒序，使翻页结果稳定可复现。
- * 写入目前只有初次提交（进入待审批）；审批、取消等状态流转由随后的票扩展。
+ * 写入包含初次提交（进入待审批）与审批、退回、取消等状态流转；重提同时更新方案报价与金额。
  */
 @Component
 public class ComputeApplicationRepository {
@@ -111,6 +112,55 @@ public class ComputeApplicationRepository {
                 .addValue("recordedAt", application.getRecordedAt() == null
                         ? null : Timestamp.from(application.getRecordedAt())), keyHolder);
         return keyHolder.getKey().longValue();
+    }
+
+    /**
+     * 把申请从期望状态流转到目标状态：只有当前状态仍等于期望状态时才写入，
+     * 影响行数为 0 表示状态已在并发中被其他事务改变或已是别的状态。
+     *
+     * <p>审批、退回、取消等动作共用这一条流转语句，使终态（已拒绝、已取消、已结算）
+     * 不能被再次流转由数据库谓词保证，而不只依赖读取时的检查。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int updateStatusIfCurrent(long applicationId, ComputeApplicationStatus expected,
+                                     ComputeApplicationStatus target) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET status = :target
+                WHERE id = :applicationId AND status = :expected
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("expected", expected.name())
+                .addValue("target", target.name()));
+    }
+
+    /**
+     * 重提时把申请从期望状态流转到目标状态，同时更新方案、申请金额与租用时长：
+     * 只有当前状态仍等于期望状态时才写入，影响行数为 0 表示状态已在并发中被其他事务改变。
+     *
+     * <p>编号、项目、申请人、经办人、币种、批准金额与记录时间不在更新列内：重提沿用原申请，
+     * 只替换本次提交的方案报价与金额（规格 2.1「更新并再次提交原申请」）。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int updateOfferAndStatusIfCurrent(long applicationId, long offerId, BigDecimal requestedAmount,
+                                             BigDecimal rentalDurationHours, ComputeApplicationStatus expected,
+                                             ComputeApplicationStatus target) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET offer_id = :offerId,
+                    requested_amount = :requestedAmount,
+                    rental_duration_hours = :rentalDurationHours,
+                    status = :target
+                WHERE id = :applicationId AND status = :expected
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("offerId", offerId)
+                .addValue("requestedAmount", requestedAmount)
+                .addValue("rentalDurationHours", rentalDurationHours)
+                .addValue("expected", expected.name())
+                .addValue("target", target.name()));
     }
 
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,

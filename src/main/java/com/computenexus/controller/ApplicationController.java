@@ -4,10 +4,15 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
+import com.computenexus.dto.ApplicationDecisionRequest;
+import com.computenexus.dto.ApplicationDecisionResponse;
 import com.computenexus.dto.ApplicationDetail;
 import com.computenexus.dto.ApplicationListItem;
+import com.computenexus.dto.ApplicationResubmissionRequest;
 import com.computenexus.dto.ApplicationSubmissionRequest;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.service.ApplicationDecisionService;
+import com.computenexus.service.ApplicationResubmissionService;
 import com.computenexus.service.ApplicationSubmissionService;
 import com.computenexus.service.ComputeApplicationQueryService;
 import com.computenexus.service.CurrentAccountService;
@@ -19,17 +24,19 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 算力申请接口：提交与查询。
+ * 算力申请接口：提交、查询、重提与决策。
  *
  * <p>身份只取服务端会话：未登录或会话无效返回 401 / {@code AUTH_REQUIRED}。
- * 提交以当前登录账号为申请人；查看范围由所属团队身份决定：负责人看所属团队，
- * 有效成员只看本人，没有团队身份返回 403 / {@code FORBIDDEN}。
+ * 提交以当前登录账号为申请人；重提只允许原申请人用原编号重提待修改的申请；
+ * 查看范围由所属团队身份决定：负责人看所属团队，有效成员只看本人，没有团队身份返回
+ * 403 / {@code FORBIDDEN}。
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -39,14 +46,22 @@ public class ApplicationController {
 
     private final ApplicationSubmissionService applicationSubmissionService;
 
+    private final ApplicationResubmissionService applicationResubmissionService;
+
     private final ComputeApplicationQueryService computeApplicationQueryService;
+
+    private final ApplicationDecisionService applicationDecisionService;
 
     public ApplicationController(CurrentAccountService currentAccountService,
                                  ApplicationSubmissionService applicationSubmissionService,
-                                 ComputeApplicationQueryService computeApplicationQueryService) {
+                                 ApplicationResubmissionService applicationResubmissionService,
+                                 ComputeApplicationQueryService computeApplicationQueryService,
+                                 ApplicationDecisionService applicationDecisionService) {
         this.currentAccountService = currentAccountService;
         this.applicationSubmissionService = applicationSubmissionService;
+        this.applicationResubmissionService = applicationResubmissionService;
         this.computeApplicationQueryService = computeApplicationQueryService;
+        this.applicationDecisionService = applicationDecisionService;
     }
 
     /**
@@ -95,6 +110,46 @@ public class ApplicationController {
                     ErrorCode.APPLICATION_AUTH_REQUIRED);
             return ResponseEntity.ok(Result.success(
                     computeApplicationQueryService.getApplication(applicationId, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 算力申请重提：退回后由原申请人用原编号提交更新后的方案、租用时长与申请金额，
+     * 200 返回回到待审批的申请与新一版快照（规格第 4 节）。仅待修改可重提，失败不改变状态或预算。
+     */
+    @PutMapping("/applications/{applicationId}/resubmission")
+    public ResponseEntity<Result<ApplicationDetail>> resubmitApplication(
+            @PathVariable("applicationId") String applicationId,
+            @RequestBody ApplicationResubmissionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何输入以外的状态。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    applicationResubmissionService.resubmit(applicationId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    /**
+     * 算力申请决策：批准、退回、拒绝共用同一入口；退回与拒绝已接线，返回处理后的申请、
+     * 审批记录与批准金额（规格第 4 节）。失败不改变状态或预算。
+     */
+    @PostMapping("/applications/{applicationId}/decisions")
+    public ResponseEntity<Result<ApplicationDecisionResponse>> decideApplication(
+            @PathVariable("applicationId") String applicationId,
+            @RequestBody ApplicationDecisionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            // 门禁先于写入：未登录时不读取任何输入以外的状态。
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.APPLICATION_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    applicationDecisionService.decide(applicationId, request, account.getId())));
         } catch (BizException e) {
             return failure(e);
         }
