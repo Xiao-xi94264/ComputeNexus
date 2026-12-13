@@ -336,7 +336,10 @@ class ExpenseConfirmationTest {
     private void assertSupplementRequired(long applicationId, long expenseId, String owner,
                                           String approvedTotal) throws Exception {
         var before = budgetTransactionsOf(applicationId);
-        assertError(confirm(expenseId, CONFIRMATION_OPERATION, owner), 409, "SUPPLEMENT_REQUIRED");
+        HttpResponse<String> response = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertError(response, 409, "SUPPLEMENT_REQUIRED");
+        assertThat(objectMapper.readTree(response.body()).path("message").asText())
+                .contains("PENDING_EXPENSE_CONFIRMATION");
         assertThat(applicationStatus(applicationId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
         assertThat(expenseStatus(expenseId)).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
         assertThat(applicationApprovedAmount(applicationId)).isEqualByComparingTo(approvedTotal);

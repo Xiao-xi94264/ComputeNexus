@@ -168,7 +168,8 @@ public class ExpenseSettlementService {
         BigDecimal remainingOccupation = requireRemainingOccupation(application);
         BigDecimal releasedAmount = remainingOccupation.subtract(confirmedAmount);
         if (releasedAmount.signum() < 0) {
-            throw new BizException(ErrorCode.SUPPLEMENT_REQUIRED, SUPPLEMENT_REQUIRED_MESSAGE);
+            throw new BizException(ErrorCode.SUPPLEMENT_REQUIRED,
+                    SUPPLEMENT_REQUIRED_MESSAGE + "，费用登记当前状态为 " + expense.getStatus().name());
         }
 
         if (teamBudget.getOccupiedBudget().compareTo(remainingOccupation) < 0) {
