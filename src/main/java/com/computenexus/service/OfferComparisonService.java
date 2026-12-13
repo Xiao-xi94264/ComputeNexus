@@ -45,7 +45,8 @@ import java.util.Map;
  * 经用户确认不影响默认排名资格。
  *
  * <p>预算筛选（05 票）使用本次输入的预算金额与币种：两者必须成对出现且金额大于 0，
- * 否则返回 {@link ErrorCode#INVALID_INPUT}。只比较同币种、有效报价且预计总费用完整
+ * 否则返回 {@link ErrorCode#INVALID_INPUT}。预算是否符合统一由 {@link BudgetEligibility}
+ * 判断（与 AI 推荐共用同一口径）：只比较同币种、有效报价且预计总费用完整
  * （{@code estimatedTotalCost} 非空，即报价有效且时长、用量、计费明细齐全）的方案，
  * 预计总费用小于或等于预算标记符合（{@code withinBudget=true}），超过预算标记不符合；
  * 缺费、待核验、历史报价或币种不同的方案保留原展示并省略该标记。不做汇率换算，
@@ -162,9 +163,8 @@ public class OfferComparisonService {
         return new OfferComparisonItem(offer.getId(), offer.getPlatformName(), offer.getGpuModelName(),
                 offer.getGpuCount(), offer.getConfiguration(), offer.getEntryStatus(),
                 offerQueryService.publicRentalEntryUrl(offer), requirementMatches(request.getRequiredConditions()),
-                cost, withinBudget(cost, budgetAmount, request.getBudgetCurrency()));
+                cost, BudgetEligibility.withinBudget(cost, budgetAmount, request.getBudgetCurrency()));
     }
-
     /**
      * 预算入参校验（已确认口径）：金额与币种必须成对出现，金额大于 0，币种非空白。
      * 未提供任何预算入参时返回 {@code null}，本次对比不做预算筛选。
@@ -185,22 +185,6 @@ public class OfferComparisonService {
             throw new BizException(ErrorCode.INVALID_INPUT, BUDGET_CURRENCY_MESSAGE);
         }
         return budgetAmount;
-    }
-
-    /**
-     * 预算符合判断：只比较同币种且预计总费用完整（报价有效、时长用量计费明细齐全）
-     * 的方案；预计总费用小于或等于预算为符合，超过为不符合。缺费、待核验、历史报价
-     * 或币种不同的方案返回 {@code null}，响应省略该标记。不做汇率换算。
-     * 币种按规格「同币种」口径取去除首尾空白后的精确相等，不做大小写或换算归一。
-     */
-    private Boolean withinBudget(CostEstimateResponse cost, BigDecimal budgetAmount, String budgetCurrency) {
-        if (budgetAmount == null || cost.estimatedTotalCost() == null || cost.currency() == null) {
-            return null;
-        }
-        if (!cost.currency().trim().equals(budgetCurrency.trim())) {
-            return null;
-        }
-        return cost.estimatedTotalCost().compareTo(budgetAmount) <= 0;
     }
 
     /**

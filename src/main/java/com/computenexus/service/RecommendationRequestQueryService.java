@@ -4,19 +4,24 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.RecommendationRequest;
 import com.computenexus.dto.RecommendationRequestDetail;
+import com.computenexus.dto.RecommendationResultView;
 import com.computenexus.mapper.RecommendationRequestRepository;
+import com.computenexus.mapper.RecommendationResultRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
+
 /**
- * 选型需求本人查询。
+ * 选型需求本人查询：返回已保存的条件、状态与本次筛选结果。
  *
  * <p>查询始终同时限定需求编号与所属账号：编号存在但不属于当前账号时与编号不存在返回同一结果，
  * 调用方无法据响应区分两种情况。管理员身份不参与判定，也不扩大查询范围。
  *
- * <p>本票只读取：条件与状态来自已保存的记录，条件的含义与筛选由 02、03、06 票实现。
+ * <p>本票只读取已保存的记录：条件与偏好按写入时的结构返回，推荐结果按保存顺序返回。
+ * 入口地址只在当前仍已确认可用时给出，入口后来失效时只返回状态本身（沿用公开查询口径）。
  */
 @Service
 public class RecommendationRequestQueryService {
@@ -25,11 +30,19 @@ public class RecommendationRequestQueryService {
 
     private final RecommendationRequestRepository recommendationRequestRepository;
 
+    private final RecommendationResultRepository recommendationResultRepository;
+
+    private final OfferQueryService offerQueryService;
+
     private final ObjectMapper objectMapper;
 
     public RecommendationRequestQueryService(RecommendationRequestRepository recommendationRequestRepository,
+                                            RecommendationResultRepository recommendationResultRepository,
+                                            OfferQueryService offerQueryService,
                                             ObjectMapper objectMapper) {
         this.recommendationRequestRepository = recommendationRequestRepository;
+        this.recommendationResultRepository = recommendationResultRepository;
+        this.offerQueryService = offerQueryService;
         this.objectMapper = objectMapper;
     }
 
@@ -44,11 +57,29 @@ public class RecommendationRequestQueryService {
         long id = parseRequestId(requestId);
         RecommendationRequest request = recommendationRequestRepository.findByIdAndAccountId(id, accountId)
                 .orElseThrow(() -> new BizException(ErrorCode.DEMAND_NOT_FOUND, DEMAND_NOT_FOUND_MESSAGE));
+        return toDetail(request);
+    }
+
+    /**
+     * 组装详情：条件与偏好还原为 JSON 结构，推荐结果附带方案展示字段与入口可见性。
+     */
+    private RecommendationRequestDetail toDetail(RecommendationRequest request) {
+        List<RecommendationResultView> results = recommendationResultRepository
+                .findByRequestId(request.getId())
+                .stream()
+                .map(result -> new RecommendationResultView(result.getId(), result.getOfferId(),
+                        result.getGpuModelName(), result.getGpuCount(), result.getConfiguration(),
+                        result.getEstimatedTotalCost(), result.getCurrency(), result.getStatus(),
+                        result.getEntryStatus(),
+                        offerQueryService.publicRentalEntryUrl(result.getEntryStatus(),
+                                result.getRentalEntryUrl()),
+                        result.getRecordedAt()))
+                .toList();
         return new RecommendationRequestDetail(request.getId(), request.getContent(), request.getStatus(),
                 readJson(request.getMustSatisfyConditions(), request.getId()),
                 readJson(request.getSortPreferences(), request.getId()),
                 request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
-                request.getRecordedAt());
+                request.getRecordedAt(), results);
     }
 
     private long parseRequestId(String raw) {
