@@ -9,9 +9,11 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,8 +22,8 @@ import java.util.Optional;
  *
  * <p>读取边界需要所属团队与申请人，展示需要登记人用户名与模拟业务数据标记，
  * 因此使用联查算力申请、账号与团队的显式 SQL，而不是派生查询。
- * 写入只覆盖本票的登记主路径：一份登记、若干明细与凭证；退回重提、确认与更正
- * 由随后的票在同一套表上追加。
+ * 写入覆盖登记主路径（一份登记、若干明细与凭证）与确认结算（状态、确认人、操作编号、
+ * 确认时间与释放额度）；退回重提与更正由随后的票在同一套表上追加。
  *
  * <p>明细与凭证都按编号升序返回，使同一份登记的多项费用与多张凭证顺序稳定可复现。
  */
@@ -30,6 +32,7 @@ public class ExpenseRepository {
 
     private static final String SELECT_WITH_SCOPE_AND_DISPLAY_COLUMNS = """
             SELECT e.id, e.application_id, e.registrar_account_id, e.currency, e.actual_amount, e.status,
+                   e.confirmed_by_account_id, e.operation_no, e.confirmed_at, e.released_amount,
                    e.recorded_at,
                    a.team_id,
                    a.applicant_account_id,
@@ -156,6 +159,34 @@ public class ExpenseRepository {
     }
 
     /**
+     * 结算一份费用登记：只有仍待费用确认时写入，同时落地确认人、结算操作编号、确认时间与释放额度。
+     *
+     * <p>状态谓词使「同一登记只结算一次」由数据库保证：读取后到写入前被另一请求结算时影响 0 行，
+     * 调用方按同一操作编号重放原结果或按状态冲突拒绝。结算操作编号上的唯一约束兜底重复入账。
+     *
+     * @return 实际写入行数；为 0 时说明登记已被并发结算或已不处于待费用确认
+     */
+    public int settleIfPendingConfirmation(long expenseId, long confirmedByAccountId, String operationNumber,
+                                          BigDecimal releasedAmount, Instant confirmedAt) {
+        return jdbcTemplate.update("""
+                UPDATE expense
+                SET status = :settledStatus,
+                    confirmed_by_account_id = :confirmedByAccountId,
+                    operation_no = :operationNumber,
+                    released_amount = :releasedAmount,
+                    confirmed_at = :confirmedAt
+                WHERE id = :expenseId AND status = :pendingStatus
+                """, new MapSqlParameterSource()
+                .addValue("expenseId", expenseId)
+                .addValue("settledStatus", ExpenseStatus.SETTLED.name())
+                .addValue("pendingStatus", ExpenseStatus.PENDING_EXPENSE_CONFIRMATION.name())
+                .addValue("confirmedByAccountId", confirmedByAccountId)
+                .addValue("operationNumber", operationNumber)
+                .addValue("releasedAmount", releasedAmount)
+                .addValue("confirmedAt", Timestamp.from(confirmedAt)));
+    }
+
+    /**
      * 写入一行并取回自增主键。三处写入共用同一段取键样板，避免逐份复制。
      */
     private long insertReturningId(String sql, MapSqlParameterSource params) {
@@ -176,6 +207,12 @@ public class ExpenseRepository {
         expense.setCurrency(rs.getString("currency"));
         expense.setActualAmount(rs.getBigDecimal("actual_amount"));
         expense.setStatus(ExpenseStatus.valueOf(rs.getString("status")));
+        long confirmedByAccountId = rs.getLong("confirmed_by_account_id");
+        expense.setConfirmedByAccountId(rs.wasNull() ? null : confirmedByAccountId);
+        expense.setOperationNumber(rs.getString("operation_no"));
+        Timestamp confirmedAt = rs.getTimestamp("confirmed_at");
+        expense.setConfirmedAt(confirmedAt == null ? null : confirmedAt.toInstant());
+        expense.setReleasedAmount(rs.getBigDecimal("released_amount"));
         Timestamp recordedAt = rs.getTimestamp("recorded_at");
         expense.setRecordedAt(recordedAt == null ? null : recordedAt.toInstant());
         expense.setTeamId(rs.getLong("team_id"));

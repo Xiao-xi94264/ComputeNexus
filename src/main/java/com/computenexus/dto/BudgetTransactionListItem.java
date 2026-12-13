@@ -20,8 +20,9 @@ import java.time.Instant;
  * @param teamId            所属团队编号
  * @param projectId         所属项目编号
  * @param computeApplicationId 触发的算力申请编号；由申请触发的变动有值
+ * @param expenseId         触发的费用登记编号；结算与更正流水有值
  * @param budgetObject      本行对应的预算对象，团队或项目
- * @param changeType        变动类型，本票只有占用
+ * @param changeType        变动类型，占用、释放、结算或更正
  * @param amountBefore      变动前该对象的占用或已确认支出
  * @param amountAfter       变动后该对象的占用或已确认支出
  * @param recordedAt        记录时间
@@ -32,6 +33,7 @@ public record BudgetTransactionListItem(long transactionId,
                                         long teamId,
                                         long projectId,
                                         Long computeApplicationId,
+                                        Long expenseId,
                                         BudgetObject budgetObject,
                                         BudgetChangeType changeType,
                                         BigDecimal amountBefore,
@@ -40,7 +42,7 @@ public record BudgetTransactionListItem(long transactionId,
     public static BudgetTransactionListItem of(BudgetTransaction transaction) {
         return new BudgetTransactionListItem(transaction.getId(), transaction.getOperationNumber(),
                 transaction.getTeamId(), transaction.getProjectId(), transaction.getComputeApplicationId(),
-                transaction.getBudgetObject(), transaction.getChangeType(), transaction.getAmountBefore(),
-                transaction.getAmountAfter(), transaction.getRecordedAt());
+                transaction.getExpenseId(), transaction.getBudgetObject(), transaction.getChangeType(),
+                transaction.getAmountBefore(), transaction.getAmountAfter(), transaction.getRecordedAt());
     }
 }

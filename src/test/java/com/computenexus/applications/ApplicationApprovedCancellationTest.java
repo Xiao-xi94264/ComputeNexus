@@ -119,10 +119,11 @@ class ApplicationApprovedCancellationTest {
 
     @AfterEach
     void cleanTables() {
+        // 流水引用费用登记，先删流水再删费用登记（结算流水带费用登记关联）。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM expense_item");
         jdbcTemplate.update("DELETE FROM expense_evidence");
         jdbcTemplate.update("DELETE FROM expense");
-        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM approval_record");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");

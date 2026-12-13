@@ -144,6 +144,8 @@ class ExpenseAccessTest {
 
     @AfterEach
     void cleanTables() {
+        // 预算流水引用费用登记（结算流水带费用登记关联），先删流水再删费用登记。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM expense_evidence");
         jdbcTemplate.update("DELETE FROM expense");
         jdbcTemplate.update("DELETE FROM compute_application");
