@@ -70,8 +70,8 @@ public class ExpenseQueryService {
                 .toList();
         return new ExpenseDetail(expense.getId(), expense.getApplicationId(), expense.getRegistrarAccountId(),
                 expense.getRegistrarUsername(), expense.getCurrency(), expense.getActualAmount(),
-                expense.getStatus(), expense.getRecordedAt(), expense.isSimulatedBusinessData(),
-                items, evidences);
+                expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
+                expense.isSimulatedBusinessData(), items, evidences);
     }
 
     private ExpenseItemView toItemView(ExpenseItem item) {

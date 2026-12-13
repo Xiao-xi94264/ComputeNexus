@@ -32,7 +32,7 @@ public class ExpenseRepository {
 
     private static final String SELECT_WITH_SCOPE_AND_DISPLAY_COLUMNS = """
             SELECT e.id, e.application_id, e.registrar_account_id, e.currency, e.actual_amount, e.status,
-                   e.confirmed_by_account_id, e.operation_no, e.confirmed_at, e.released_amount,
+                   e.return_reason, e.confirmed_by_account_id, e.operation_no, e.confirmed_at, e.released_amount,
                    e.recorded_at,
                    a.team_id,
                    a.applicant_account_id,
@@ -159,6 +159,66 @@ public class ExpenseRepository {
     }
 
     /**
+     * 退回一份费用登记：只有仍待费用确认时写入待修改状态与退回原因。
+     *
+     * <p>状态谓词使「只有待费用确认的登记能被退回」由数据库保证：读取后到写入前被并发确认或
+     * 退回时影响 0 行，调用方按状态冲突拒绝。退回不改动算力申请状态、两级预算与流水。
+     *
+     * @return 实际写入行数；为 0 时说明登记已不处于待费用确认
+     */
+    public int returnIfPendingConfirmation(long expenseId, String returnReason) {
+        return jdbcTemplate.update("""
+                UPDATE expense
+                SET status = :pendingRevisionStatus,
+                    return_reason = :returnReason
+                WHERE id = :expenseId AND status = :pendingStatus
+                """, new MapSqlParameterSource()
+                .addValue("expenseId", expenseId)
+                .addValue("pendingRevisionStatus", ExpenseStatus.PENDING_REVISION.name())
+                .addValue("returnReason", returnReason)
+                .addValue("pendingStatus", ExpenseStatus.PENDING_EXPENSE_CONFIRMATION.name()));
+    }
+
+    /**
+     * 重提一份费用登记：只有仍待修改时写回待费用确认状态、新的登记人与实际费用。
+     *
+     * <p>状态谓词拦住并发重提或确认：读取后到写入前状态改变时影响 0 行，调用方按状态冲突拒绝。
+     * 退回原因不在更新列内：重提保留退回记录（规格第 2 节），登记编号同样不变。
+     *
+     * @return 实际写入行数；为 0 时说明登记已不处于待修改
+     */
+    public int resubmitIfPendingRevision(long expenseId, long registrarAccountId, BigDecimal actualAmount) {
+        return jdbcTemplate.update("""
+                UPDATE expense
+                SET status = :pendingStatus,
+                    registrar_account_id = :registrarAccountId,
+                    actual_amount = :actualAmount
+                WHERE id = :expenseId AND status = :pendingRevisionStatus
+                """, new MapSqlParameterSource()
+                .addValue("expenseId", expenseId)
+                .addValue("pendingStatus", ExpenseStatus.PENDING_EXPENSE_CONFIRMATION.name())
+                .addValue("registrarAccountId", registrarAccountId)
+                .addValue("actualAmount", actualAmount)
+                .addValue("pendingRevisionStatus", ExpenseStatus.PENDING_REVISION.name()));
+    }
+
+    /**
+     * 删除一份费用登记下的全部费用明细，供重提时整体替换。
+     */
+    public void deleteItemsByExpenseId(long expenseId) {
+        jdbcTemplate.update("DELETE FROM expense_item WHERE expense_id = :expenseId",
+                new MapSqlParameterSource("expenseId", expenseId));
+    }
+
+    /**
+     * 删除一份费用登记下的全部费用凭证，供重提时整体替换。
+     */
+    public void deleteEvidencesByExpenseId(long expenseId) {
+        jdbcTemplate.update("DELETE FROM expense_evidence WHERE expense_id = :expenseId",
+                new MapSqlParameterSource("expenseId", expenseId));
+    }
+
+    /**
      * 结算一份费用登记：只有仍待费用确认时写入，同时落地确认人、结算操作编号、确认时间与释放额度。
      *
      * <p>状态谓词使「同一登记只结算一次」由数据库保证：读取后到写入前被另一请求结算时影响 0 行，
@@ -207,6 +267,7 @@ public class ExpenseRepository {
         expense.setCurrency(rs.getString("currency"));
         expense.setActualAmount(rs.getBigDecimal("actual_amount"));
         expense.setStatus(ExpenseStatus.valueOf(rs.getString("status")));
+        expense.setReturnReason(rs.getString("return_reason"));
         long confirmedByAccountId = rs.getLong("confirmed_by_account_id");
         expense.setConfirmedByAccountId(rs.wasNull() ? null : confirmedByAccountId);
         expense.setOperationNumber(rs.getString("operation_no"));

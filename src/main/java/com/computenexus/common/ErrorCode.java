@@ -272,6 +272,14 @@ public enum ErrorCode {
     EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409),
 
     /**
+     * 费用登记：退回原因缺失、空白或过长（规格第 4 节对退回接口声明 422 INVALID_INPUT）。
+     *
+     * <p>code 与通用码 {@link #INVALID_INPUT}（400）相同但状态码不同：退回接口按规格第 4 节
+     * 声明 422，与提交、重提入口的结构性输入问题（400）分开，不改变其他入口的既有行为。
+     */
+    EXPENSE_INVALID_INPUT("INVALID_INPUT", 422),
+
+    /**
      * 费用登记：确认时的凭证不满足最低要求（规格第 4 节对确认接口声明 422 INVALID_EVIDENCE）。
      *
      * <p>依据规格第 5 节与规格复核清单「确认时至少有一份有效凭证」：一份登记下至少要有
