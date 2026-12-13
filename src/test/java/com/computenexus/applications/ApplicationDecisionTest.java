@@ -120,6 +120,8 @@ class ApplicationDecisionTest {
 
     @AfterEach
     void cleanTables() {
+        // 预算流水同时引用团队、项目与算力申请：批准接线后会写入，清理须先于被引用表。
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM approval_record");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");
@@ -234,9 +236,7 @@ class ApplicationDecisionTest {
         assertError(post(decisionPath(applicationId), decisionBody("REJECT", "无关账号拒绝"), login(UNJOINED_USERNAME)),
                 404, "APPLICATION_NOT_FOUND");
 
-        // 动作取值：APPROVE 与 RETURN 属 7-4、7-5 的分支，本票返回 422 不触碰状态。
-        assertError(post(decisionPath(applicationId), decisionBody("APPROVE", null), login(OWNER_A_USERNAME)),
-                422, "INVALID_INPUT");
+        // 退回缺少原因返回 422。
         assertError(post(decisionPath(applicationId), decisionBody("RETURN", null), login(OWNER_A_USERNAME)),
                 422, "INVALID_INPUT");
         // 未知动作与缺失动作：422。

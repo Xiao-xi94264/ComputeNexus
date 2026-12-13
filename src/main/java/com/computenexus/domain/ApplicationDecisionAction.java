@@ -3,9 +3,6 @@ package com.computenexus.domain;
 /**
  * 算力申请的审批动作。取值沿用规格第 2.1 节与第 4 节：批准、退回、拒绝；
  * 取消（CANCEL）供已批准与待费用确认申请的取消入口沿用同一套取值。
- *
- * <p>本票只实现拒绝（REJECT）分支；批准（APPROVE）与退回（RETURN）由随后的票在
- * 同一决策入口接线，接口契约自本票固定。
  */
 public enum ApplicationDecisionAction {
 

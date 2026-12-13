@@ -163,6 +163,24 @@ public class ComputeApplicationRepository {
                 .addValue("target", target.name()));
     }
 
+    /**
+     * 批准：仅在申请仍待审批且申请金额与预算校验使用的金额一致时写入批准状态与金额。
+     * 重提改动申请金额或另一审批先改变状态时不会写入；调用方在同一事务内完成预算占用与流水。
+     *
+     * @return 实际写入的行数；为 0 时调用方应按状态冲突拒绝
+     */
+    public int approveIfPending(long applicationId, BigDecimal approvedAmount) {
+        return jdbcTemplate.update("""
+                UPDATE compute_application
+                SET status = :target, approved_amount = :approvedAmount
+                WHERE id = :applicationId AND status = :expected AND requested_amount = :approvedAmount
+                """, new MapSqlParameterSource()
+                .addValue("applicationId", applicationId)
+                .addValue("expected", ComputeApplicationStatus.PENDING_APPROVAL.name())
+                .addValue("target", ComputeApplicationStatus.APPROVED.name())
+                .addValue("approvedAmount", approvedAmount));
+    }
+
     private String filterClause(long teamId, Long projectId, ComputeApplicationStatus status,
                                 Long applicantAccountId, MapSqlParameterSource params) {
         StringBuilder clause = new StringBuilder(" WHERE a.team_id = :teamId");

@@ -137,6 +137,7 @@ class ApplicationReturnAndResubmitTest {
 
     @AfterEach
     void cleanTables() {
+        jdbcTemplate.update("DELETE FROM budget_transaction");
         jdbcTemplate.update("DELETE FROM approval_record");
         jdbcTemplate.update("DELETE FROM application_snapshot");
         jdbcTemplate.update("DELETE FROM compute_application");
@@ -252,6 +253,16 @@ class ApplicationReturnAndResubmitTest {
         assertThat(detail.path("snapshot").path("platformName").asText()).isEqualTo("退回平台二");
         assertThat(detail.path("approvalRecords")).hasSize(1);
         assertThat(detail.path("approvalRecords").get(0).path("reason").asText()).isEqualTo(RETURN_REASON);
+
+        HttpResponse<String> approved = post(decisionPath(applicationId),
+                decisionBody("APPROVE", null), login(OWNER_A_USERNAME));
+        assertThat(approved.statusCode()).isEqualTo(200);
+        assertThat(statusOf(applicationId)).isEqualTo("APPROVED");
+        assertThat(approvedAmountOf(applicationId)).isEqualByComparingTo("2000.00");
+        assertThat(teamOccupiedBudget().subtract(teamOccupiedBefore)).isEqualByComparingTo("2000.00");
+        assertThat(projectOccupiedBudget().subtract(projectOccupiedBefore)).isEqualByComparingTo("2000.00");
+        assertThat(snapshotCount(applicationId)).isEqualTo(2);
+        assertThat(countOf("approval_record")).isEqualTo(2);
     }
 
     @Test
@@ -349,11 +360,6 @@ class ApplicationReturnAndResubmitTest {
         // 以上失败均不改变状态与审批记录。
         assertThat(statusOf(applicationId)).isEqualTo("PENDING_APPROVAL");
         assertThat(countOf("approval_record")).isZero();
-
-        // 批准分支仍未接线：保留 7-3 的 422 行为，不因接通退回而改变。
-        assertError(post(decisionPath(applicationId), decisionBody("APPROVE", null), login(OWNER_A_USERNAME)),
-                422, "INVALID_INPUT");
-        assertThat(statusOf(applicationId)).isEqualTo("PENDING_APPROVAL");
 
         // 正常退回：转为待修改。
         returnForRevision(applicationId);

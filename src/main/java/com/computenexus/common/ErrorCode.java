@@ -184,6 +184,15 @@ public enum ErrorCode {
     APPLICATION_INVALID_TRANSITION("INVALID_TRANSITION", 409),
 
     /**
+     * 算力申请：批准时团队可用预算或项目剩余额度不足（规格第 4 节 decisions 接口）。
+     *
+     * <p>按审批时的最新余额校验，团队可用预算先于项目剩余额度；任一不足返回本码，
+     * 申请仍为待审批，两级占用与预算流水保持原值（ADR 0016–0017）。团队或项目尚未
+     * 配置预算时可用额为 0，同样返回本码。
+     */
+    INSUFFICIENT_BUDGET("INSUFFICIENT_BUDGET", 409),
+
+    /**
      * 费用登记：未登录或会话无效（规格第 4 节）。
      *
      * <p>与其他功能各自独立的同码常量一致：一个功能的错误码调整不应改变另一个功能的接口契约。

@@ -136,7 +136,7 @@ public class ApplicationController {
     }
 
     /**
-     * 算力申请决策：批准、退回、拒绝共用同一入口；退回与拒绝已接线，返回处理后的申请、
+     * 算力申请决策：批准、退回、拒绝共用同一入口，返回处理后的申请、
      * 审批记录与批准金额（规格第 4 节）。失败不改变状态或预算。
      */
     @PostMapping("/applications/{applicationId}/decisions")
