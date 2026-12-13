@@ -42,11 +42,13 @@ import java.util.UUID;
  * 409 {@code INVALID_TRANSITION}，因此退回后的申请不能重复退回，也不能被拒绝或批准。
  * 退回后由原申请人经 {@code PUT /applications/{id}/resubmission} 用原编号重提（规格 2.1）。
  *
- * <p>批准分支（ADR 0016–0017）：按审批时的最新余额先校验团队可用预算，再校验项目剩余额度；
- * 任一不足返回 409 {@code INSUFFICIENT_BUDGET}，申请保持待审批。两项足够时在同一事务内
- * 流转状态、同额增加团队与项目占用、写入审批记录，并以同一操作编号写两条预算流水。
- * 团队预算行先于项目预算行锁定，竞争同一团队额度的审批按此顺序等待前一事务结束，
- * 后到者按最新余额判断。批准金额等于申请金额（规格第 5 节）。
+ * <p>批准分支（ADR 0016–0019）：先按 {@link ApplicationQuoteRecheckService} 核对申请所依据的
+ * 报价——没有快照、原报价已到期或最新完整预计总费用超过申请金额时返回 409
+ * {@code QUOTE_UPDATE_REQUIRED}，此步不写任何记录；通过后再按审批时的最新余额先校验团队
+ * 可用预算，再校验项目剩余额度；任一不足返回 409 {@code INSUFFICIENT_BUDGET}，申请保持待审批。
+ * 两项足够时在同一事务内流转状态、同额增加团队与项目占用、写入审批记录，并以同一操作编号
+ * 写两条预算流水。团队预算行先于项目预算行锁定，竞争同一团队额度的审批按此顺序等待前一事务
+ * 结束，后到者按最新余额判断。批准金额等于申请金额（规格第 5 节）。
  *
  * <p>操作编号为本票自定口径（规格第 5 节「自定，待复核」，经需求方确认）：
  * 每次审批动作生成一个 UUID，审批记录按它唯一，预算流水按「操作编号 + 预算对象」唯一。
@@ -70,6 +72,8 @@ public class ApplicationDecisionService {
 
     private final ApplicationApprovalAccessService applicationApprovalAccessService;
 
+    private final ApplicationQuoteRecheckService applicationQuoteRecheckService;
+
     private final ApplicationRequestParser requestParser;
 
     private final ComputeApplicationRepository computeApplicationRepository;
@@ -83,6 +87,7 @@ public class ApplicationDecisionService {
     private final ClockProvider clockProvider;
 
     public ApplicationDecisionService(ApplicationApprovalAccessService applicationApprovalAccessService,
+                                      ApplicationQuoteRecheckService applicationQuoteRecheckService,
                                       ApplicationRequestParser requestParser,
                                       ComputeApplicationRepository computeApplicationRepository,
                                       ApplicationApprovalRecordRepository applicationApprovalRecordRepository,
@@ -90,6 +95,7 @@ public class ApplicationDecisionService {
                                       BudgetTransactionRepository budgetTransactionRepository,
                                       ClockProvider clockProvider) {
         this.applicationApprovalAccessService = applicationApprovalAccessService;
+        this.applicationQuoteRecheckService = applicationQuoteRecheckService;
         this.requestParser = requestParser;
         this.computeApplicationRepository = computeApplicationRepository;
         this.applicationApprovalRecordRepository = applicationApprovalRecordRepository;
@@ -108,6 +114,8 @@ public class ApplicationDecisionService {
      *                      申请不存在或超出查看范围返回 {@link ErrorCode#APPLICATION_NOT_FOUND}；
      *                      可见但调用者不是所属团队负责人返回 {@link ErrorCode#APPLICATION_FORBIDDEN}；
      *                      申请不是待审批（含对终态或待修改的重复审批）返回 {@link ErrorCode#APPLICATION_INVALID_TRANSITION}；
+     *                      批准时没有可核对的有效报价（无快照、原报价到期、最新报价换了币种）或
+     *                      最新完整预计总费用超过申请金额返回 {@link ErrorCode#QUOTE_UPDATE_REQUIRED}；
      *                      批准时任一额度不足返回 {@link ErrorCode#INSUFFICIENT_BUDGET}
      */
     @Transactional
@@ -142,6 +150,9 @@ public class ApplicationDecisionService {
      * 保持原值（ADR 0016–0017）。
      */
     private ApplicationDecisionResponse approve(ComputeApplication application, long accountId, String reason) {
+        // 报价核对先于任何预算读取与写入：原报价到期或最新费用超过申请金额时整体不写入。
+        applicationQuoteRecheckService.requireQuoteUpToDate(application);
+
         BigDecimal approvedAmount = application.getRequestedAmount();
 
         // 最新余额：锁定团队预算行，竞争同一团队额度的审批在此排队。
