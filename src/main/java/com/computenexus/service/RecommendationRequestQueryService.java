@@ -73,11 +73,12 @@ public class RecommendationRequestQueryService {
                         result.getEntryStatus(),
                         offerQueryService.publicRentalEntryUrl(result.getEntryStatus(),
                                 result.getRentalEntryUrl()),
-                        result.getRecordedAt()))
+                        result.getRecordedAt(),
+                        readJson(result.getSortBasis(), request.getId(), "排序依据")))
                 .toList();
         return new RecommendationRequestDetail(request.getId(), request.getContent(), request.getStatus(),
-                readJson(request.getMustSatisfyConditions(), request.getId()),
-                readJson(request.getSortPreferences(), request.getId()),
+                readJson(request.getMustSatisfyConditions(), request.getId(), "条件"),
+                readJson(request.getSortPreferences(), request.getId(), "偏好"),
                 request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
                 request.getRecordedAt(), results);
     }
@@ -99,10 +100,10 @@ public class RecommendationRequestQueryService {
     }
 
     /**
-     * 条件与偏好以 JSON 文本保存，读取时还原结构。解析失败说明库内记录已损坏，
+     * 条件、偏好与排序依据以 JSON 文本保存，读取时还原结构。解析失败说明库内记录已损坏，
      * 不属入参错误，因此按服务端故障返回统一错误体，并且不在消息中回显记录内容。
      */
-    private JsonNode readJson(String raw, Long requestId) {
+    private JsonNode readJson(String raw, Long requestId, String label) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
@@ -110,7 +111,7 @@ public class RecommendationRequestQueryService {
             return objectMapper.readTree(raw);
         } catch (JsonProcessingException e) {
             throw new BizException(ErrorCode.INTERNAL_ERROR,
-                    "选型需求 " + requestId + " 的条件或偏好无法解析");
+                    "选型需求 " + requestId + " 的" + label + "无法解析");
         }
     }
 
