@@ -89,6 +89,16 @@ public class OfferRepository {
         return offers.stream().findFirst();
     }
 
+    /**
+     * 读取全部方案及其最新报价，按方案编号升序。
+     *
+     * <p>供 AI 推荐在一次请求中筛选全部候选：规格未给推荐条数固定值，只按方案编号
+     * 稳定排序，重复请求可核对同一顺序。
+     */
+    public List<Offer> findAllWithLatestQuote() {
+        return jdbcTemplate.query(SELECT_WITH_LATEST_QUOTE + " ORDER BY o.id", this::mapOffer);
+    }
+
     public boolean existsById(long offerId) {
         return jdbcTemplate.queryForObject("SELECT EXISTS (SELECT 1 FROM offer WHERE id = :offerId)",
                 new MapSqlParameterSource("offerId", offerId), Boolean.class);

@@ -187,13 +187,20 @@ public class OfferQueryService {
 
     /**
      * 仅入口已确认可用时公开地址；尚未确认可用与已确认失效都只返回状态。
-     * 公开，供同一公开读路径的其他入口（如方案对比）共用同一可见性口径。
+     * 公开，供同一公开读路径的其他入口（如方案对比、推荐结果回查）共用同一可见性口径。
      */
     public String publicRentalEntryUrl(Offer offer) {
-        if (offer.getEntryStatus() != OfferEntryStatus.CONFIRMED_AVAILABLE) {
+        return publicRentalEntryUrl(offer.getEntryStatus(), offer.getRentalEntryUrl());
+    }
+
+    /**
+     * 入口可见性口径的单一实现：只有已确认可用时返回地址，其余状态返回 {@code null}。
+     */
+    public String publicRentalEntryUrl(OfferEntryStatus entryStatus, String rentalEntryUrl) {
+        if (entryStatus != OfferEntryStatus.CONFIRMED_AVAILABLE) {
             return null;
         }
-        return offer.getRentalEntryUrl();
+        return rentalEntryUrl;
     }
 
     private Integer parseGpuCount(String raw) {
