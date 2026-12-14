@@ -3,12 +3,14 @@ package com.computenexus.service;
 import com.computenexus.domain.Offer;
 import com.computenexus.domain.OfferEntryStatus;
 import com.computenexus.domain.QuoteStatus;
+import com.computenexus.domain.RecommendationRequestStatus;
 import com.computenexus.domain.RecommendationResult;
 import com.computenexus.domain.RecommendationResultStatus;
 import com.computenexus.dto.CostEstimateRequest;
 import com.computenexus.dto.CostEstimateResponse;
 import com.computenexus.mapper.OfferRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -50,13 +52,14 @@ public class RecommendationScreeningService {
         this.objectMapper = objectMapper;
     }
 
-    public List<RecommendationResult> screen(BigDecimal rentalDurationHours, BigDecimal budgetAmount,
-                                             String currency, RecommendationConditions conditions,
-                                             RecommendationSortPreferences preferences, Instant recordedAt) {
+    public Screening screen(BigDecimal rentalDurationHours, BigDecimal budgetAmount,
+                            String currency, RecommendationConditions conditions,
+                            RecommendationSortPreferences preferences, Instant recordedAt) {
         CostEstimateRequest costRequest = new CostEstimateRequest();
         costRequest.setDurationHours(rentalDurationHours);
 
         List<Screened> screened = new ArrayList<>();
+        List<RecommendationResult> alternatives = new ArrayList<>();
         for (Offer offer : offerRepository.findAllWithLatestQuote()) {
             CostEstimateResponse cost = costEstimateService.estimate(offer, costRequest);
             // 显式校验报价状态：历史报价与待核验报价不作为当前决策依据（ADR 0010）。
@@ -67,26 +70,39 @@ public class RecommendationScreeningService {
             if (offer.getEntryStatus() != OfferEntryStatus.CONFIRMED_AVAILABLE) {
                 continue;
             }
-            // 同币种且不超过预算；无法判断（异币种）与超过预算都不进入预算内推荐。
-            if (!Boolean.TRUE.equals(
-                    BudgetEligibility.withinBudget(cost, budgetAmount, currency))) {
-                continue;
+            ArrayNode gaps = objectMapper.createArrayNode();
+            Boolean withinBudget = BudgetEligibility.withinBudget(cost, budgetAmount, currency);
+            if (withinBudget == null) {
+                gaps.addObject().put("field", "currency").put("reason", "CURRENCY_MISMATCH")
+                        .put("expected", currency).put("actual", cost.currency());
+            } else if (!withinBudget) {
+                RecommendationConditions.addAmountGap(gaps, "budgetAmount", budgetAmount, cost.estimatedTotalCost());
             }
-            if (!conditions.confirmedSatisfiedBy(offer, cost, currency)) {
+            conditions.explainGaps(offer, cost, currency, gaps);
+            if (!gaps.isEmpty()) {
+                RecommendationResult alternative = resultFor(offer, cost, RecommendationResultStatus.ALTERNATIVE,
+                        recordedAt);
+                alternative.setUnmetConditions(gaps.toString());
+                alternatives.add(alternative);
                 continue;
             }
             screened.add(new Screened(offer, cost, new RecommendationSortPreferences.Candidate(
                     offer.getGpuModelName(), cost.estimatedTotalCost(), cost.currency(), offer.getId())));
+        }
+        if (screened.isEmpty()) {
+            return new Screening(RecommendationRequestStatus.NO_MATCH, alternatives);
         }
         screened.sort((left, right) -> preferences.comparator().compare(left.candidate(), right.candidate()));
 
         // 排序后按顺序写入结果与每行排序依据；筛选只决定候选资格，顺序只由偏好与稳定顺序决定。
         List<RecommendationResult> results = new ArrayList<>();
         for (Screened match : screened) {
-            results.add(matchedResult(match.offer(), match.cost(),
-                    preferences.sortBasisFor(match.candidate(), objectMapper), recordedAt));
+            RecommendationResult result = resultFor(match.offer(), match.cost(), RecommendationResultStatus.MATCHED,
+                    recordedAt);
+            result.setSortBasis(preferences.sortBasisFor(match.candidate(), objectMapper));
+            results.add(result);
         }
-        return results;
+        return new Screening(RecommendationRequestStatus.MATCHED, results);
     }
 
     /** 同一条候选的方案、费用估算与排序键：排序与结果行来自同一份数据。 */
@@ -94,15 +110,17 @@ public class RecommendationScreeningService {
                             RecommendationSortPreferences.Candidate candidate) {
     }
 
-    private RecommendationResult matchedResult(Offer offer, CostEstimateResponse cost,
-                                               String sortBasis, Instant recordedAt) {
+    public record Screening(RecommendationRequestStatus status, List<RecommendationResult> results) {
+    }
+
+    private RecommendationResult resultFor(Offer offer, CostEstimateResponse cost,
+                                             RecommendationResultStatus status, Instant recordedAt) {
         RecommendationResult result = new RecommendationResult();
         result.setOfferId(offer.getId());
         result.setQuoteId(offer.getLatestQuote().getId());
         result.setEstimatedTotalCost(cost.estimatedTotalCost());
         result.setCurrency(cost.currency());
-        result.setStatus(RecommendationResultStatus.MATCHED);
-        result.setSortBasis(sortBasis);
+        result.setStatus(status);
         result.setRecordedAt(recordedAt);
         return result;
     }

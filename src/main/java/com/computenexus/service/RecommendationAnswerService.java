@@ -147,13 +147,11 @@ public class RecommendationAnswerService {
             recommendationClarificationService.ensureQuestions(request, recordedAt);
             return;
         }
-        List<RecommendationResult> results = recommendationScreeningService.screen(
+        var screening = recommendationScreeningService.screen(
                 request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
                 conditionsOf(request), preferencesOf(request), recordedAt);
-        request.setStatus(results.isEmpty()
-                ? RecommendationRequestStatus.NO_MATCH
-                : RecommendationRequestStatus.MATCHED);
-        for (RecommendationResult result : results) {
+        request.setStatus(screening.status());
+        for (RecommendationResult result : screening.results()) {
             result.setRecommendationRequestId(request.getId());
             recommendationResultRepository.insert(result);
         }

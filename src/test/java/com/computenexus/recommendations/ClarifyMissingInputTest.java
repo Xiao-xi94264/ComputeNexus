@@ -188,6 +188,27 @@ class ClarifyMissingInputTest {
     }
 
     @Test
+    void answerCanProduceNoMatchWithSavedAlternatives() throws Exception {
+        OfferRow offer = fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
+                "CONFIRMED_AVAILABLE");
+        String session = accounts.login(REQUESTER_USERNAME);
+        JsonNode submitted = dataOf(post(PATH, """
+                {"content":"训练","mustSatisfyConditions":{"gpuCount":2},"budgetAmount":180.00,"currency":"CNY"}
+                """, session));
+        long requestId = submitted.path("requestId").asLong();
+        long questionId = submitted.path("clarifications").get(0).path("questionId").asLong();
+        JsonNode answered = dataOf(post(PATH + "/" + requestId + "/answers", answerBody(questionId, "10"), session));
+        assertThat(answered.path("status").asText()).isEqualTo("NO_MATCH");
+        assertThat(answered.path("clarifications").get(0).path("status").asText()).isEqualTo("ANSWERED");
+        assertThat(answered.path("alternatives").get(0).path("offerId").asLong()).isEqualTo(offer.id());
+        assertThat(answered.path("noMatchReasons").get(0).path("field").asText()).isEqualTo("budgetAmount");
+        assertThat(savedBudget(requestId)).isEqualByComparingTo("180.00");
+        JsonNode readBack = dataOf(get(PATH + "/" + requestId, session));
+        assertThat(readBack.path("alternatives")).isEqualTo(answered.path("alternatives"));
+    }
+
+
+    @Test
     void answeringDurationWithoutBudgetReturnsNextBudgetQuestion() throws Exception {
         OfferRow offer = fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
