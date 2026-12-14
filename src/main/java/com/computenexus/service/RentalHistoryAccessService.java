@@ -48,7 +48,30 @@ public class RentalHistoryAccessService {
      */
     @Transactional(readOnly = true)
     public ComputeApplication requireRecord(long teamId, long applicationId, HttpServletRequest request) {
+        return requireRecord(teamId, applicationId, requireAccountId(request));
+    }
+
+    /**
+     * 详情读取的权限结果：有权查看的算力申请，以及当前账号是否按所属团队负责人范围查看。
+     *
+     * <p>一次解析会话得出两项判定，避免同一请求内重复解析身份。负责人范围决定详情是否附带
+     * 该笔申请的预算流水（规格第 4 节：完整团队预算流水只对负责人开放）。
+     */
+    public record RecordAccess(ComputeApplication application, boolean ownerScope) {
+    }
+
+    /**
+     * 读取详情所需的申请与查看范围：路径团队、记录归属与当前账号权限沿用 {@link #requireRecord}，
+     * 负责人范围与列表入口使用同一判定。
+     */
+    @Transactional(readOnly = true)
+    public RecordAccess requireDetailRecord(long teamId, long applicationId, HttpServletRequest request) {
         long accountId = requireAccountId(request);
+        return new RecordAccess(requireRecord(teamId, applicationId, accountId),
+                permissionService.isTeamOwner(teamId, accountId));
+    }
+
+    private ComputeApplication requireRecord(long teamId, long applicationId, long accountId) {
         return applicationRepository.findById(applicationId)
                 .filter(application -> application.getTeamId() == teamId)
                 .filter(application -> applicationViewScope.canView(application, accountId))

@@ -102,6 +102,23 @@ public class BudgetTransactionRepository {
     }
 
     /**
+     * 按算力申请读取其全部预算流水，按记录时间与编号升序。
+     *
+     * <p>租借记录详情按发生顺序回查同一笔申请的占用、结算与更正，因此不设分页：一笔申请的流水
+     * 条数由它经历的业务动作决定（占用、取消释放、结算、更正各成对写入），截断会让账目缺行。
+     * 团队范围始终生效，路径团队不符时得到空列表。
+     */
+    public List<BudgetTransaction> findByComputeApplicationId(long teamId, long computeApplicationId) {
+        return jdbcTemplate.query(SELECT_COLUMNS
+                        + " WHERE team_id = :teamId AND compute_application_id = :computeApplicationId"
+                        + " ORDER BY recorded_at, id",
+                new MapSqlParameterSource()
+                        .addValue("teamId", teamId)
+                        .addValue("computeApplicationId", computeApplicationId),
+                this::mapTransaction);
+    }
+
+    /**
      * 按操作编号读取该次变动的全部流水，按写入顺序返回团队行在前、项目行在后。
      *
      * <p>同一操作编号的两行由 {@code (operation_no, budget_object)} 唯一约束限定为至多两行；
