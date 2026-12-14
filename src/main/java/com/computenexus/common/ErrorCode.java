@@ -138,6 +138,9 @@ public enum ErrorCode {
      */
     DEMAND_INVALID_ANSWER("INVALID_ANSWER", 422),
 
+    /** 已确认的选型需求条件变更缺失或值不合法。 */
+    DEMAND_INVALID_CONDITION("INVALID_CONDITION", 422),
+
     /** 团队不存在；预算接口对超出查看范围的团队也返回此码。 */
     TEAM_NOT_FOUND("TEAM_NOT_FOUND", 404),
     /** 团队预算：团队在查看范围内，但尚未配置团队预算。 */

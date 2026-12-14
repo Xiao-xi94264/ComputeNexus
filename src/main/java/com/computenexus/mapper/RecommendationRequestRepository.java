@@ -22,7 +22,7 @@ public interface RecommendationRequestRepository extends Repository<Recommendati
     /** 在修改本人输入前锁定需求行，并读取此前已提交的回答。 */
     @Query("""
             SELECT id, account_id, content, must_satisfy_conditions, sort_preferences, status,
-                   rental_duration_hours, budget_amount, currency, recorded_at
+                   rental_duration_hours, budget_amount, currency, recorded_at, revision
             FROM recommendation_request
             WHERE id = :id AND account_id = :accountId
             FOR UPDATE

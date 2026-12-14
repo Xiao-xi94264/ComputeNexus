@@ -5,13 +5,17 @@ import com.computenexus.domain.RecommendationRequest;
 import com.computenexus.domain.RecommendationRequestStatus;
 import com.computenexus.domain.RecommendationResultStatus;
 import com.computenexus.dto.RecommendationClarificationView;
+import com.computenexus.dto.RecommendationConstraintChangeView;
 import com.computenexus.dto.RecommendationRequestDetail;
 import com.computenexus.dto.RecommendationResultView;
+import com.computenexus.mapper.RecommendationConstraintChangeRepository;
 import com.computenexus.mapper.RecommendationRequestRepository;
 import com.computenexus.mapper.RecommendationResultRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +40,8 @@ public class RecommendationRequestQueryService {
 
     private final RecommendationResultRepository recommendationResultRepository;
 
+    private final RecommendationConstraintChangeRepository constraintChangeRepository;
+
     private final OfferQueryService offerQueryService;
 
     private final ObjectMapper objectMapper;
@@ -43,11 +49,13 @@ public class RecommendationRequestQueryService {
     public RecommendationRequestQueryService(RecommendationRequestRepository recommendationRequestRepository,
                                              RecommendationClarificationService recommendationClarificationService,
                                              RecommendationResultRepository recommendationResultRepository,
+                                             RecommendationConstraintChangeRepository constraintChangeRepository,
                                              OfferQueryService offerQueryService,
                                              ObjectMapper objectMapper) {
         this.recommendationRequestRepository = recommendationRequestRepository;
         this.recommendationClarificationService = recommendationClarificationService;
         this.recommendationResultRepository = recommendationResultRepository;
+        this.constraintChangeRepository = constraintChangeRepository;
         this.offerQueryService = offerQueryService;
         this.objectMapper = objectMapper;
     }
@@ -59,6 +67,7 @@ public class RecommendationRequestQueryService {
      * @param accountId 当前登录账号编号，只用于限定范围，不能由请求指定
      * @throws BizException 编号无法查看时返回 {@link ErrorCode#DEMAND_NOT_FOUND}
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RecommendationRequestDetail getOwnRequest(String requestId, long accountId) {
         long id = RecommendationRequestIds.requireVisible(requestId);
         RecommendationRequest request = recommendationRequestRepository.findByIdAndAccountId(id, accountId)
@@ -71,25 +80,9 @@ public class RecommendationRequestQueryService {
      * 入口可见性。
      */
     private RecommendationRequestDetail toDetail(RecommendationRequest request) {
-        List<RecommendationClarificationView> clarifications = recommendationClarificationService
-                .findByRequestId(request.getId())
-                .stream()
-                .map(clarification -> clarificationView(clarification, request.getId()))
-                .toList();
-        List<RecommendationResultView> results = recommendationResultRepository
-                .findByRequestId(request.getId())
-                .stream()
-                .map(result -> new RecommendationResultView(result.getId(), result.getOfferId(),
-                        result.getGpuModelName(), result.getGpuCount(), result.getConfiguration(),
-                        result.getEstimatedTotalCost(), result.getCurrency(), result.getStatus(),
-                        result.getEntryStatus(),
-                        offerQueryService.publicRentalEntryUrl(result.getEntryStatus(),
-                                result.getRentalEntryUrl()),
-                        result.getRecordedAt(),
-                        RecommendationStoredJson.read(objectMapper, result.getSortBasis(), request.getId(), "排序依据"),
-                        RecommendationStoredJson.read(objectMapper, result.getUnmetConditions(), request.getId(),
-                                "未满足的条件")))
-                .toList();
+        long requestId = request.getId();
+        List<RecommendationClarificationView> clarifications = clarificationsOf(requestId, request.getRevision());
+        List<RecommendationResultView> results = resultsOf(requestId, request.getRevision());
         boolean noMatch = request.getStatus() == RecommendationRequestStatus.NO_MATCH;
         List<RecommendationResultView> alternatives = noMatch ? results.stream()
                 .filter(result -> result.status() == RecommendationResultStatus.ALTERNATIVE)
@@ -101,7 +94,45 @@ public class RecommendationRequestQueryService {
                         request.getId(), "条件或偏好"),
                 request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
                 request.getRecordedAt(), clarifications, noMatch ? List.of() : results,
-                alternatives, noMatch ? summarizeReasons(alternatives) : null);
+                alternatives, noMatch ? summarizeReasons(alternatives) : null,
+                request.getRevision() == 0 ? null : historyOf(requestId));
+    }
+
+    private List<RecommendationClarificationView> clarificationsOf(long requestId, int revision) {
+        return recommendationClarificationService.findByRequestIdAndRevision(requestId, revision).stream()
+                .map(clarification -> clarificationView(clarification, requestId))
+                .toList();
+    }
+
+    private List<RecommendationResultView> resultsOf(long requestId, int revision) {
+        return recommendationResultRepository.findByRequestIdAndRevision(requestId, revision).stream()
+                .map(result -> new RecommendationResultView(result.getId(), result.getOfferId(),
+                        result.getGpuModelName(), result.getGpuCount(), result.getConfiguration(),
+                        result.getEstimatedTotalCost(), result.getCurrency(), result.getStatus(),
+                        result.getEntryStatus(),
+                        offerQueryService.publicRentalEntryUrl(result.getEntryStatus(),
+                                result.getRentalEntryUrl()),
+                        result.getRecordedAt(),
+                        RecommendationStoredJson.read(objectMapper, result.getSortBasis(), requestId, "排序依据"),
+                        RecommendationStoredJson.read(objectMapper, result.getUnmetConditions(), requestId,
+                                "未满足的条件")))
+                .toList();
+    }
+
+    private List<RecommendationConstraintChangeView> historyOf(long requestId) {
+        return constraintChangeRepository.findByRequestId(requestId).stream()
+                .map(change -> {
+                    int revision = change.previousRevision();
+                    List<RecommendationResultView> alternatives = resultsOf(requestId, revision);
+                    return new RecommendationConstraintChangeView(revision,
+                            RecommendationStoredJson.read(objectMapper, change.previousConditions(), requestId,
+                                    "变更前的必须满足的条件"),
+                            change.previousRentalDurationHours(), change.previousBudgetAmount(), change.previousCurrency(),
+                            RecommendationStoredJson.read(objectMapper, change.confirmedChanges(), requestId, "确认的条件变更"),
+                            change.recordedAt(), clarificationsOf(requestId, revision), alternatives,
+                            summarizeReasons(alternatives));
+                })
+                .toList();
     }
 
     private JsonNode summarizeReasons(List<RecommendationResultView> alternatives) {

@@ -3,23 +3,18 @@ package com.computenexus.service;
 import com.computenexus.common.BizException;
 import com.computenexus.common.ClockProvider;
 import com.computenexus.common.ErrorCode;
-import com.computenexus.domain.ClarificationKind;
 import com.computenexus.domain.RecommendationClarification;
 import com.computenexus.domain.RecommendationRequest;
 import com.computenexus.domain.RecommendationRequestStatus;
-import com.computenexus.domain.RecommendationResult;
 import com.computenexus.dto.RecommendationAnswerRequest;
 import com.computenexus.mapper.RecommendationClarificationRepository;
 import com.computenexus.mapper.RecommendationRequestRepository;
 import com.computenexus.mapper.RecommendationRequestWriteRepository;
-import com.computenexus.mapper.RecommendationResultRepository;
 import com.computenexus.service.RecommendationAnswerParser.AcceptedAnswer;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
 
 /**
  * 接受本人对一条追问的回答：在同一次事务里保存回答、更新条件并重新判断。
@@ -39,8 +34,6 @@ import java.util.List;
  * 与预算原样保留，只有本次回答的那一项被补上。任何一步抛出异常都会回滚本次事务，因此原条件、
  * 原追问与原结果在失败后保持不变（不做流转移，也不改写已有结果）。
  *
- * <p>待补充状态的需求没有推荐结果：创建时只在信息足够时写入结果，本类也只在本次重新判断
- * 转为有匹配方案或无匹配方案时写入，因此不需要清理旧结果。
  */
 @Service
 public class RecommendationAnswerService {
@@ -51,35 +44,23 @@ public class RecommendationAnswerService {
 
     private final RecommendationClarificationRepository recommendationClarificationRepository;
 
-    private final RecommendationClarificationService recommendationClarificationService;
-
-    private final RecommendationScreeningService recommendationScreeningService;
+    private final RecommendationReevaluationService recommendationReevaluationService;
 
     private final RecommendationAnswerParser recommendationAnswerParser;
-
-    private final RecommendationResultRepository recommendationResultRepository;
-
-    private final ObjectMapper objectMapper;
 
     private final ClockProvider clockProvider;
 
     public RecommendationAnswerService(RecommendationRequestRepository recommendationRequestRepository,
                                        RecommendationRequestWriteRepository recommendationRequestWriteRepository,
                                        RecommendationClarificationRepository recommendationClarificationRepository,
-                                       RecommendationClarificationService recommendationClarificationService,
-                                       RecommendationScreeningService recommendationScreeningService,
+                                       RecommendationReevaluationService recommendationReevaluationService,
                                        RecommendationAnswerParser recommendationAnswerParser,
-                                       RecommendationResultRepository recommendationResultRepository,
-                                       ObjectMapper objectMapper,
                                        ClockProvider clockProvider) {
         this.recommendationRequestRepository = recommendationRequestRepository;
         this.recommendationRequestWriteRepository = recommendationRequestWriteRepository;
         this.recommendationClarificationRepository = recommendationClarificationRepository;
-        this.recommendationClarificationService = recommendationClarificationService;
-        this.recommendationScreeningService = recommendationScreeningService;
+        this.recommendationReevaluationService = recommendationReevaluationService;
         this.recommendationAnswerParser = recommendationAnswerParser;
-        this.recommendationResultRepository = recommendationResultRepository;
-        this.objectMapper = objectMapper;
         this.clockProvider = clockProvider;
     }
 
@@ -103,7 +84,7 @@ public class RecommendationAnswerService {
         }
         long questionId = requireQuestionId(answerRequest);
         RecommendationClarification question = recommendationClarificationRepository
-                .findByIdAndRequestId(questionId, id)
+                .findByIdAndRequestIdAndRevision(questionId, id, request.getRevision())
                 .orElseThrow(() -> new BizException(ErrorCode.DEMAND_INVALID_ANSWER,
                         "追问记录不存在或不属于该选型需求"));
         if (!question.isAwaitingAnswer()) {
@@ -119,7 +100,7 @@ public class RecommendationAnswerService {
         }
 
         applyAnswer(request, accepted);
-        rejudge(request, now);
+        recommendationReevaluationService.reevaluate(request, now);
         recommendationRequestWriteRepository.updateInputAndStatus(request);
         return id;
     }
@@ -134,44 +115,6 @@ public class RecommendationAnswerService {
         if (accepted.budgetAmount() != null) {
             request.setBudgetAmount(accepted.budgetAmount());
             request.setCurrency(accepted.currency());
-        }
-    }
-
-    /**
-     * 按补充后的条件重新判断：仍缺关键信息保持待补充并给出下一项追问，否则重新筛选。
-     */
-    private void rejudge(RecommendationRequest request, Instant recordedAt) {
-        List<ClarificationKind> missing = request.missingKeyInputs();
-        if (!missing.isEmpty()) {
-            request.setStatus(RecommendationRequestStatus.PENDING_INPUT);
-            recommendationClarificationService.ensureQuestions(request, recordedAt);
-            return;
-        }
-        var screening = recommendationScreeningService.screen(
-                request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
-                conditionsOf(request), preferencesOf(request), recordedAt);
-        request.setStatus(screening.status());
-        for (RecommendationResult result : screening.results()) {
-            result.setRecommendationRequestId(request.getId());
-            recommendationResultRepository.insert(result);
-        }
-    }
-
-    /**
-     * 读取用户已保存的必须条件：筛选只读其语义，不改写原结构。
-     */
-    private RecommendationConditions conditionsOf(RecommendationRequest request) {
-        return RecommendationConditions.parse(RecommendationStoredJson.read(objectMapper,
-                request.getMustSatisfyConditions(), request.getId(), "条件或偏好"));
-    }
-
-    private RecommendationSortPreferences preferencesOf(RecommendationRequest request) {
-        var stored = RecommendationStoredJson.read(objectMapper, request.getSortPreferences(), request.getId(), "排序偏好");
-        try {
-            return RecommendationSortPreferences.parse(stored);
-        } catch (BizException e) {
-            // 4-3 之前允许保存任意 JSON 偏好，旧请求仍可完成追问。
-            return RecommendationSortPreferences.parse(null);
         }
     }
 

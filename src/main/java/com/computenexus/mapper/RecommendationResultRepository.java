@@ -18,19 +18,20 @@ import java.util.Objects;
 /**
  * 推荐结果仓储：追加一次筛选产生的候选行，并按选型需求读取本次结果。
  *
- * <p>读取联查方案与 GPU 型号取得展示字段，并原样带出入口状态；入口地址是否可见
- * 由服务层按公开查询口径决定，本仓储不隐藏。结果按编号升序返回，与筛选时按方案编号
- * 扫描的顺序一致，重复回查顺序稳定。
+ * <p>配置保存在结果行里。读取联查方案取得当前入口状态与地址，由服务层判断地址可见性。
+ * 结果按编号升序返回，保持筛选时的保存顺序。
  */
 @Component
 public class RecommendationResultRepository {
 
     private static final String INSERT = """
             INSERT INTO recommendation_result
-                (recommendation_request_id, offer_id, quote_id, estimated_total_cost, currency,
+                (recommendation_request_id, revision, offer_id, quote_id, gpu_model_name, gpu_count, configuration,
+                 estimated_total_cost, currency,
                  status, unmet_conditions, pending_items, sort_basis, assumptions, recorded_at)
             VALUES
-                (:requestId, :offerId, :quoteId, :estimatedTotalCost, :currency,
+                (:requestId, :revision, :offerId, :quoteId, :gpuModelName, :gpuCount, :configuration,
+                 :estimatedTotalCost, :currency,
                  :status, :unmetConditions, :pendingItems, :sortBasis, :assumptions, :recordedAt)
             """;
 
@@ -38,12 +39,10 @@ public class RecommendationResultRepository {
             SELECT r.id, r.recommendation_request_id, r.offer_id, r.quote_id, r.estimated_total_cost,
                    r.currency, r.status, r.unmet_conditions, r.pending_items, r.sort_basis,
                    r.assumptions, r.recorded_at,
-                   o.gpu_count, o.configuration, o.rental_entry_url, o.entry_status,
-                   g.name AS gpu_model_name
+                   r.gpu_count, r.configuration, r.gpu_model_name, o.rental_entry_url, o.entry_status
             FROM recommendation_result r
             JOIN offer o ON o.id = r.offer_id
-            JOIN gpu_model g ON g.id = o.gpu_model_id
-            WHERE r.recommendation_request_id = :requestId
+            WHERE r.recommendation_request_id = :requestId AND r.revision = :revision
             ORDER BY r.id
             """;
 
@@ -56,11 +55,15 @@ public class RecommendationResultRepository {
     /**
      * 追加一条推荐结果并返回自增编号。
      */
-    public long insert(RecommendationResult result) {
+    public long insert(RecommendationResult result, int revision) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("requestId", result.getRecommendationRequestId())
+                .addValue("revision", revision)
                 .addValue("offerId", result.getOfferId())
                 .addValue("quoteId", result.getQuoteId())
+                .addValue("gpuModelName", result.getGpuModelName())
+                .addValue("gpuCount", result.getGpuCount())
+                .addValue("configuration", result.getConfiguration())
                 .addValue("estimatedTotalCost", result.getEstimatedTotalCost())
                 .addValue("currency", result.getCurrency())
                 .addValue("status", result.getStatus().name())
@@ -77,9 +80,9 @@ public class RecommendationResultRepository {
     /**
      * 按选型需求读取本次筛选结果，按结果编号升序。
      */
-    public List<RecommendationResult> findByRequestId(long requestId) {
-        return jdbcTemplate.query(SELECT_BY_REQUEST, new MapSqlParameterSource("requestId", requestId),
-                this::mapResult);
+    public List<RecommendationResult> findByRequestIdAndRevision(long requestId, int revision) {
+        var params = new MapSqlParameterSource("requestId", requestId).addValue("revision", revision);
+        return jdbcTemplate.query(SELECT_BY_REQUEST, params, this::mapResult);
     }
 
     private RecommendationResult mapResult(ResultSet rs, int rowNum) throws SQLException {

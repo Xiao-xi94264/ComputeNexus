@@ -44,6 +44,9 @@ public class RecommendationRequest {
     /** 预算金额的币种；与预算金额同时填写或同时为空。 */
     private String currency;
 
+    /** 当前条件对应的修订序号，首次提交为 0。 */
+    private int revision;
+
     /** 记录时间。 */
     private Instant recordedAt;
 
@@ -135,6 +138,14 @@ public class RecommendationRequest {
 
     public void setCurrency(String currency) {
         this.currency = currency;
+    }
+
+    public int getRevision() {
+        return revision;
+    }
+
+    public void setRevision(int revision) {
+        this.revision = revision;
     }
 
     public Instant getRecordedAt() {

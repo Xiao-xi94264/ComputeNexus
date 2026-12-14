@@ -16,7 +16,7 @@ import java.util.Set;
  * 追问记录的保存：把选型需求仍然缺少的关键信息落成待回答的追问。
  *
  * <p>追问按 {@link RecommendationRequest#missingKeyInputs()} 的顺序保存：先时长、后预算。
- * 同一需求同一类型的追问只保存一条（库内唯一约束兜底），因此提交时保存的追问在回答后
+ * 同一需求的同一修订中，每种类型的追问只保存一条（库内唯一约束兜底），因此提交时保存的追问在回答后
  * 重新判断时沿用原记录，不会被重复提问，也不会覆盖已回答的内容。事务由调用方控制：
  * 追问与选型需求的状态在同一次请求里一起提交或一起回滚。
  */
@@ -41,12 +41,12 @@ public class RecommendationClarificationService {
             return;
         }
         Set<ClarificationKind> asked = new HashSet<>();
-        for (RecommendationClarification clarification : clarificationRepository.findByRequestId(request.getId())) {
+        for (RecommendationClarification clarification : findByRequestIdAndRevision(request.getId(), request.getRevision())) {
             asked.add(clarification.getQuestionKind());
         }
         for (ClarificationKind kind : missing) {
             if (!asked.contains(kind)) {
-                clarificationRepository.insert(awaitingQuestion(request.getId(), kind, recordedAt));
+                clarificationRepository.insert(awaitingQuestion(request.getId(), kind, recordedAt), request.getRevision());
             }
         }
     }
@@ -54,8 +54,8 @@ public class RecommendationClarificationService {
     /**
      * 按选型需求读取追问，按提问顺序返回。
      */
-    public List<RecommendationClarification> findByRequestId(long requestId) {
-        return clarificationRepository.findByRequestId(requestId);
+    public List<RecommendationClarification> findByRequestIdAndRevision(long requestId, int revision) {
+        return clarificationRepository.findByRequestIdAndRevision(requestId, revision);
     }
 
     private RecommendationClarification awaitingQuestion(long requestId, ClarificationKind kind, Instant recordedAt) {
