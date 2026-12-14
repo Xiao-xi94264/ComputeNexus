@@ -14,7 +14,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -65,6 +67,24 @@ public class ExpenseRepository {
     public Optional<Expense> findByApplicationId(long applicationId) {
         return findOne(SELECT_WITH_SCOPE_AND_DISPLAY_COLUMNS + " WHERE e.application_id = :applicationId",
                 new MapSqlParameterSource("applicationId", applicationId));
+    }
+
+    /** 批量读取一页申请的费用登记状态，每笔申请至多有一份费用登记。 */
+    public Map<Long, ExpenseStatus> findStatusesByApplicationIds(List<Long> applicationIds) {
+        if (applicationIds.isEmpty()) {
+            return Map.of();
+        }
+        return jdbcTemplate.query("""
+                SELECT application_id, status
+                FROM expense
+                WHERE application_id IN (:applicationIds)
+                """, new MapSqlParameterSource("applicationIds", applicationIds), rs -> {
+            Map<Long, ExpenseStatus> statuses = new HashMap<>();
+            while (rs.next()) {
+                statuses.put(rs.getLong("application_id"), ExpenseStatus.valueOf(rs.getString("status")));
+            }
+            return statuses;
+        });
     }
 
     /**
