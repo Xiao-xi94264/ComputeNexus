@@ -28,11 +28,11 @@ public class RentalHistoryAccessService {
     }
 
     /**
-     * 返回列表查询必须使用的申请人范围。负责人返回 {@code null}，表示查询该团队的全部申请；
-     * 普通成员返回本人账号编号，列表只能在该范围内进一步筛选。
+     * 返回列表查询必须使用的申请人筛选条件。负责人返回 {@code null}，表示该团队内不限申请人；
+     * 普通成员返回本人账号编号。列表查询始终限定在传入的团队内。
      */
     @Transactional(readOnly = true)
-    public Long requireListApplicant(long teamId, HttpServletRequest request) {
+    public Long requireListApplicantFilter(long teamId, HttpServletRequest request) {
         long accountId = requireAccountId(request);
         if (permissionService.isTeamOwner(teamId, accountId)) {
             return null;

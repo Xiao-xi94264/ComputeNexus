@@ -102,6 +102,7 @@ class RentalHistoryAccessTest {
         assertAllowed(get(detailPath(teamId, otherApplicationId), ownerSession), otherApplicationId);
         assertError(get(detailPath, otherOwnerSession), 404, "RENTAL_RECORD_NOT_FOUND");
         assertError(get(detailPath(otherTeamId, applicationId), otherOwnerSession), 404, "RENTAL_RECORD_NOT_FOUND");
+        assertError(get(detailPath(otherTeamId, applicationId), ownerSession), 404, "RENTAL_RECORD_NOT_FOUND");
         assertError(get(detailPath, null), 401, "AUTH_REQUIRED");
 
         String removalPath = MEMBERS_PATH.formatted(teamId) + "/" + membershipId + "/removal";
@@ -205,7 +206,7 @@ class RentalHistoryAccessTest {
 
         @GetMapping(ACCESS_PATH + "/{teamId}")
         Result<ListScope> list(@PathVariable long teamId, HttpServletRequest request) {
-            return Result.success(new ListScope(accessService.requireListApplicant(teamId, request)));
+            return Result.success(new ListScope(accessService.requireListApplicantFilter(teamId, request)));
         }
 
         @GetMapping(ACCESS_PATH + "/{teamId}/{applicationId}")
