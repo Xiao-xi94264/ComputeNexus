@@ -83,6 +83,7 @@ class RecommendationRequestAccessTest {
 
     @AfterEach
     void cleanSeedTables() {
+        jdbcTemplate.update("DELETE FROM recommendation_clarification");
         jdbcTemplate.update("DELETE FROM recommendation_request");
         jdbcTemplate.update("DELETE FROM project");
         jdbcTemplate.update("DELETE FROM team_membership");

@@ -14,8 +14,9 @@ import java.util.Objects;
  * 选型需求写入仓储。
  *
  * <p>与只读的 {@link RecommendationRequestRepository} 分开：读取入口只有「编号 + 所属账号」
- * 一条，不因本票新增写入而暴露按编号单独读取或全表读取的方法。
- * 写入只追加一条新需求，不改写既有记录。
+ * 一条，不因本类新增写入而暴露按编号单独读取或全表读取的方法。
+ * 写入分两种：追加一条新需求；按编号更新本人补充的输入与状态（不改写用户已明确的必须条件
+ * 与排序偏好，也不改写记录时间）。
  */
 @Component
 public class RecommendationRequestWriteRepository {
@@ -27,6 +28,13 @@ public class RecommendationRequestWriteRepository {
             VALUES
                 (:accountId, :content, :mustSatisfyConditions, :sortPreferences, :status,
                  :rentalDurationHours, :budgetAmount, :currency, :recordedAt)
+            """;
+
+    private static final String UPDATE_INPUT_AND_STATUS = """
+            UPDATE recommendation_request
+            SET rental_duration_hours = :rentalDurationHours, budget_amount = :budgetAmount,
+                currency = :currency, status = :status
+            WHERE id = :id
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -52,5 +60,23 @@ public class RecommendationRequestWriteRepository {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(INSERT, params, keyHolder, new String[]{"id"});
         return Objects.requireNonNull(keyHolder.getKey(), "新建选型需求应返回自增编号").longValue();
+    }
+
+    /**
+     * 按已保存的选型需求更新本人补充的输入与状态。
+     *
+     * <p>只写租用时长、预算金额、币种与状态四列：必须满足的条件与排序偏好是用户此前明确的值，
+     * 接受追问回答时原样保留，不随本次更新改写（规格第 2 节：条件只能由本人确认后调整）。
+     *
+     * @return 实际写入的行数；0 表示该需求已不存在
+     */
+    public int updateInputAndStatus(RecommendationRequest request) {
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("id", request.getId())
+                .addValue("rentalDurationHours", request.getRentalDurationHours())
+                .addValue("budgetAmount", request.getBudgetAmount())
+                .addValue("currency", request.getCurrency())
+                .addValue("status", request.getStatus().name());
+        return jdbcTemplate.update(UPDATE_INPUT_AND_STATUS, params);
     }
 }

@@ -121,6 +121,23 @@ public enum ErrorCode {
      */
     DEMAND_AUTH_REQUIRED("AUTH_REQUIRED", 401),
 
+    /**
+     * AI 推荐：当前状态不接受本次回答（规格第 4 节对回答接口声明 409 INVALID_TRANSITION）。
+     *
+     * <p>只有待补充状态的选型需求接受回答；已回答的追问也不再接受第二次回答，
+     * 因此一个追问编号至多保存一次有效回答。失败不改变状态、条件、追问与已有结果。
+     */
+    DEMAND_INVALID_TRANSITION("INVALID_TRANSITION", 409),
+
+    /**
+     * AI 推荐：回答内容或追问编号不成立（规格第 4 节对回答接口声明 422 INVALID_ANSWER）。
+     *
+     * <p>口径：追问编号缺失或非正整数、追问不属于该选型需求、回答内容与追问类型不匹配
+     * （租用时长要求数值，预算要求金额与币种的对象）、数值或币种不合保存要求。
+     * 失败不保存回答，也不改变条件与结果。
+     */
+    DEMAND_INVALID_ANSWER("INVALID_ANSWER", 422),
+
     /** 团队不存在；预算接口对超出查看范围的团队也返回此码。 */
     TEAM_NOT_FOUND("TEAM_NOT_FOUND", 404),
     /** 团队预算：团队在查看范围内，但尚未配置团队预算。 */
