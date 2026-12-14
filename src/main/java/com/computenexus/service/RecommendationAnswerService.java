@@ -95,7 +95,7 @@ public class RecommendationAnswerService {
     @Transactional
     public long accept(String requestId, RecommendationAnswerRequest answerRequest, long accountId) {
         long id = RecommendationRequestIds.requireVisible(requestId);
-        RecommendationRequest request = recommendationRequestRepository.findByIdAndAccountId(id, accountId)
+        RecommendationRequest request = recommendationRequestRepository.findOwnForUpdate(id, accountId)
                 .orElseThrow(RecommendationRequestIds::demandNotFound);
         if (request.getStatus() != RecommendationRequestStatus.PENDING_INPUT) {
             throw new BizException(ErrorCode.DEMAND_INVALID_TRANSITION,

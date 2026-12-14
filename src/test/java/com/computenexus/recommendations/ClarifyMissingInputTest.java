@@ -18,8 +18,16 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /**
  * 04 票验收：关键信息缺失时保存追问，接受本人回答后重新判断。
@@ -406,6 +414,61 @@ class ClarifyMissingInputTest {
     private String url(String path) {
         return "http://localhost:" + port + path;
     }
+
+
+    @Test
+    void concurrentAnswersToDifferentQuestionsKeepBothInputs() throws Exception {
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
+        String session = accounts.login(REQUESTER_USERNAME);
+        JsonNode submitted = dataOf(post(PATH, """
+                {"content":"训练","mustSatisfyConditions":{"gpuCount":2}}
+                """, session));
+        long requestId = submitted.path("requestId").asLong();
+        long durationQuestion = submitted.path("clarifications").get(0).path("questionId").asLong();
+        long budgetQuestion = submitted.path("clarifications").get(1).path("questionId").asLong();
+        String answerPath = PATH + "/" + requestId + "/answers";
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<HttpResponse<String>> duration;
+            Future<HttpResponse<String>> budget;
+            try (Connection connection = jdbcTemplate.getDataSource().getConnection();
+                 PreparedStatement lock = connection.prepareStatement(
+                         "SELECT id FROM recommendation_request WHERE id = ? FOR UPDATE")) {
+                connection.setAutoCommit(false);
+                lock.setLong(1, requestId);
+                try (ResultSet rows = lock.executeQuery()) {
+                    assertThat(rows.next()).isTrue();
+                }
+                duration = workers.submit(() -> post(answerPath, answerBody(durationQuestion, "10"), session));
+                awaitBlockedAnswers(1);
+                budget = workers.submit(() -> post(answerPath,
+                        answerBody(budgetQuestion, "{\"amount\":250.00,\"currency\":\"CNY\"}"), session));
+                awaitBlockedAnswers(2);
+                connection.commit();
+            }
+            assertThat(duration.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+            assertThat(budget.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+        } finally {
+            workers.shutdownNow();
+        }
+
+        JsonNode readBack = dataOf(get(PATH + "/" + requestId, session));
+        assertThat(readBack.path("status").asText()).isEqualTo("MATCHED");
+        assertThat(readBack.path("rentalDurationHours").decimalValue()).isEqualByComparingTo("10.00");
+        assertThat(readBack.path("budgetAmount").decimalValue()).isEqualByComparingTo("250.00");
+        assertThat(readBack.path("recommendationResults")).hasSize(1);
+        assertThat(clarificationStatus(durationQuestion)).isEqualTo("ANSWERED");
+        assertThat(clarificationStatus(budgetQuestion)).isEqualTo("ANSWERED");
+    }
+
+    private void awaitBlockedAnswers(int count) {
+        await().pollInterval(10, TimeUnit.MILLISECONDS).atMost(4, TimeUnit.SECONDS).until(() ->
+                jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",
+                        Integer.class) == count);
+    }
+
 
     private String answerBody(long questionId, String answerJson) {
         return "{\"questionId\":" + questionId + ",\"answer\":" + answerJson + "}";
