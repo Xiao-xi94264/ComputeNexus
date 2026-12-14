@@ -288,6 +288,10 @@ public enum ErrorCode {
      */
     EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409),
 
+    EXPENSE_CORRECTION_INVALID_INPUT("INVALID_INPUT", 422),
+
+    OPERATION_CONFLICT("OPERATION_CONFLICT", 409),
+
     /**
      * 费用登记：退回原因缺失、空白或过长（规格第 4 节对退回接口声明 422 INVALID_INPUT）。
      *

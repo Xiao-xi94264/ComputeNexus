@@ -6,10 +6,13 @@ import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.ExpenseConfirmationRequest;
 import com.computenexus.dto.ExpenseConfirmationResponse;
+import com.computenexus.dto.ExpenseCorrectionRequest;
+import com.computenexus.dto.ExpenseCorrectionResponse;
 import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.ExpenseReturnRequest;
 import com.computenexus.dto.ExpenseSubmissionRequest;
 import com.computenexus.service.CurrentAccountService;
+import com.computenexus.service.ExpenseCorrectionService;
 import com.computenexus.service.ExpenseQueryService;
 import com.computenexus.service.ExpenseResubmissionService;
 import com.computenexus.service.ExpenseReturnService;
@@ -27,6 +30,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * 费用登记接口：提交、读取与确认。
@@ -41,6 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1")
 public class ExpenseController {
 
+    private static final String CORRECTIONS_PATH = "/expenses/{expenseId}/corrections";
+
     private final CurrentAccountService currentAccountService;
 
     private final ExpenseQueryService expenseQueryService;
@@ -53,18 +59,22 @@ public class ExpenseController {
 
     private final ExpenseResubmissionService expenseResubmissionService;
 
+    private final ExpenseCorrectionService expenseCorrectionService;
+
     public ExpenseController(CurrentAccountService currentAccountService,
                              ExpenseQueryService expenseQueryService,
                              ExpenseSubmissionService expenseSubmissionService,
                              ExpenseSettlementService expenseSettlementService,
                              ExpenseReturnService expenseReturnService,
-                             ExpenseResubmissionService expenseResubmissionService) {
+                             ExpenseResubmissionService expenseResubmissionService,
+                             ExpenseCorrectionService expenseCorrectionService) {
         this.currentAccountService = currentAccountService;
         this.expenseQueryService = expenseQueryService;
         this.expenseSubmissionService = expenseSubmissionService;
         this.expenseSettlementService = expenseSettlementService;
         this.expenseReturnService = expenseReturnService;
         this.expenseResubmissionService = expenseResubmissionService;
+        this.expenseCorrectionService = expenseCorrectionService;
     }
 
     /**
@@ -123,6 +133,23 @@ public class ExpenseController {
         }
     }
 
+    @PostMapping(CORRECTIONS_PATH)
+    public ResponseEntity<Result<ExpenseCorrectionResponse>> correctExpense(
+            @PathVariable("expenseId") String expenseId,
+            @RequestBody ExpenseCorrectionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.EXPENSE_AUTH_REQUIRED);
+            ExpenseCorrectionService.CorrectionResult result = expenseCorrectionService
+                    .correct(expenseId, request, account.getId());
+            HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+            return ResponseEntity.status(status).body(Result.success(result.response()));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
     /**
      * 退回费用：200 返回待修改状态与保留的退回原因（规格第 4 节）。
      *
@@ -169,11 +196,14 @@ public class ExpenseController {
 
     /**
      * 请求体缺失或不是合法 JSON：参数解析阶段抛出，进不了方法体内的 try/catch，
-     * 在此按输入类失败返回 400 {@code INVALID_INPUT}，不用容器默认错误页。
+     * 更正接口按规格返回 422，其他费用入口沿用 400。
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<Result<Void>> unreadableBody() {
-        return failure(new BizException(ErrorCode.INVALID_INPUT, "请求体缺失或格式不合法"));
+    public ResponseEntity<Result<Void>> unreadableBody(HttpServletRequest request) {
+        boolean correction = ("/api/v1" + CORRECTIONS_PATH)
+                .equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        ErrorCode code = correction ? ErrorCode.EXPENSE_CORRECTION_INVALID_INPUT : ErrorCode.INVALID_INPUT;
+        return failure(new BizException(code, "请求体缺失或格式不合法"));
     }
 
     private <T> ResponseEntity<Result<T>> failure(BizException e) {

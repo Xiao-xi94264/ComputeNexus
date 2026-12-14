@@ -59,8 +59,6 @@ import java.util.List;
 @Service
 public class ExpenseSettlementService {
 
-    private static final String EXPENSE_NOT_FOUND_MESSAGE = "费用登记不存在";
-
     private static final String OPERATION_NUMBER_REQUIRED_MESSAGE = "操作编号不能为空";
 
     private static final String OPERATION_NUMBER_TOO_LONG_MESSAGE = "操作编号过长";
@@ -137,7 +135,7 @@ public class ExpenseSettlementService {
     @Transactional
     public ExpenseConfirmationResponse confirm(String expenseIdRaw, ExpenseConfirmationRequest request,
                                                long accountId) {
-        long expenseId = parseExpenseId(expenseIdRaw);
+        long expenseId = ExpenseAccessGuard.parseExpenseId(expenseIdRaw);
         // 入参先校验：操作编号缺失或超长不读取任何登记、不触碰预算。
         String operationNumber = requireOperationNumber(request);
 
@@ -210,9 +208,9 @@ public class ExpenseSettlementService {
             if (budgetOccupationRepository.decreaseTeamOccupied(teamBudget.getId(), remainingOccupation) == 0
                     || budgetOccupationRepository.decreaseProjectOccupied(projectBudget.getId(),
                     remainingOccupation) == 0
-                    || budgetOccupationRepository.increaseTeamConfirmedExpense(teamBudget.getId(),
+                    || budgetOccupationRepository.addToTeamConfirmedExpense(teamBudget.getId(),
                     confirmedAmount) == 0
-                    || budgetOccupationRepository.increaseProjectConfirmedExpense(projectBudget.getId(),
+                    || budgetOccupationRepository.addToProjectConfirmedExpense(projectBudget.getId(),
                     confirmedAmount) == 0) {
                 throw new BizException(ErrorCode.INTERNAL_ERROR, SETTLEMENT_WRITE_FAILED_MESSAGE);
             }
@@ -293,7 +291,7 @@ public class ExpenseSettlementService {
     }
 
     private Expense reload(long expenseId) {
-        return expenseRepository.findById(expenseId).orElseThrow(this::expenseNotFound);
+        return expenseRepository.findById(expenseId).orElseThrow(ExpenseAccessGuard::expenseNotFound);
     }
 
     private String requireOperationNumber(ExpenseConfirmationRequest request) {
@@ -306,28 +304,6 @@ public class ExpenseSettlementService {
             throw new BizException(ErrorCode.INVALID_INPUT, OPERATION_NUMBER_TOO_LONG_MESSAGE);
         }
         return value;
-    }
-
-    /**
-     * 编号非法与登记不存在返回同一结果：编号格式不影响调用方能否据响应判断记录是否存在。
-     */
-    private long parseExpenseId(String raw) {
-        if (raw == null || raw.isBlank()) {
-            throw expenseNotFound();
-        }
-        try {
-            long value = Long.parseLong(raw.trim());
-            if (value < 1) {
-                throw expenseNotFound();
-            }
-            return value;
-        } catch (NumberFormatException e) {
-            throw expenseNotFound();
-        }
-    }
-
-    private BizException expenseNotFound() {
-        return new BizException(ErrorCode.EXPENSE_NOT_FOUND, EXPENSE_NOT_FOUND_MESSAGE);
     }
 
     private BizException invalidTransition(String message) {

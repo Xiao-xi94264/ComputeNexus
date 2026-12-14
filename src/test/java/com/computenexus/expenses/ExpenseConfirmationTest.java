@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -146,6 +147,7 @@ class ExpenseConfirmationTest {
     void cleanTables() {
         // 子表先删：流水引用费用登记，费用明细与凭证引用费用登记，费用登记引用算力申请。
         jdbcTemplate.update("DELETE FROM budget_transaction");
+        jdbcTemplate.update("DELETE FROM expense_correction");
         jdbcTemplate.update("DELETE FROM expense_item");
         jdbcTemplate.update("DELETE FROM expense_evidence");
         jdbcTemplate.update("DELETE FROM expense");
@@ -163,6 +165,278 @@ class ExpenseConfirmationTest {
         jdbcTemplate.update("DELETE FROM offer");
         jdbcTemplate.update("DELETE FROM gpu_model");
         jdbcTemplate.update("DELETE FROM platform");
+    }
+
+    @Test
+    void ownerReducesSettledExpenseAndReleasesBothBudgets() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, owner).statusCode()).isEqualTo(200);
+
+        HttpResponse<String> response = correct(expenseId, "correction-07-decrease", "60.00", "账单减免", owner);
+        assertThat(response.statusCode()).isEqualTo(201);
+        JsonNode correction = dataOf(response);
+        assertThat(correction.path("originalConfirmedAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(correction.path("amountBefore").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(correction.path("amountAfter").decimalValue()).isEqualByComparingTo("60.00");
+        assertThat(correction.path("difference").decimalValue()).isEqualByComparingTo("-15.00");
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("60.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("60.00");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(6);
+        assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
+        assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsIncreaseWhenEitherBudgetHasInsufficientRemainingAmount(boolean teamLimited) throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        HttpResponse<String> settlement = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(settlement.statusCode()).isEqualTo(200);
+
+        long otherApplicationId = approvedApplication();
+        assertThat(otherApplicationId).isNotEqualTo(applicationId);
+        if (teamLimited) {
+            jdbcTemplate.update("UPDATE team_budget SET total_budget = 189.99 WHERE team_id = ?", teamAId);
+        } else {
+            jdbcTemplate.update("UPDATE project_budget SET project_limit = 189.99 WHERE project_id = ?", projectA1Id);
+        }
+
+        List<Map<String, Object>> originalTransactions = budgetTransactionsOf(applicationId);
+        HttpResponse<String> response = correct(expenseId, "correction-07-increase", "90.00", "补录账单", owner);
+        assertError(response, 409, "INSUFFICIENT_BUDGET");
+        assertThat(objectMapper.readTree(response.body()).path("message").asText())
+                .contains(teamLimited ? "团队" : "项目");
+        assertThat(expenseCorrectionCount(expenseId)).isZero();
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(originalTransactions);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("75.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("75.00");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("100.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("100.00");
+        assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
+        assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+        assertThat(dataOf(confirm(expenseId, CONFIRMATION_OPERATION, owner))).isEqualTo(dataOf(settlement));
+    }
+
+    @Test
+    void increaseUsesCurrentAmountAndExposesHistoryAndConfirmedSpending() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        HttpResponse<String> settlement = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(settlement.statusCode()).isEqualTo(200);
+        HttpResponse<String> decrease = correct(expenseId, "correction-07-down", "60.00", "账单减免", owner);
+        assertThat(decrease.statusCode()).isEqualTo(201);
+
+        HttpResponse<String> increase = correct(expenseId, "correction-07-up", "110.00", "补录账单", owner);
+        assertThat(increase.statusCode()).isEqualTo(201);
+        JsonNode correction = dataOf(increase);
+        assertThat(correction.path("originalConfirmedAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(correction.path("amountBefore").decimalValue()).isEqualByComparingTo("60.00");
+        assertThat(correction.path("amountAfter").decimalValue()).isEqualByComparingTo("110.00");
+        assertThat(correction.path("difference").decimalValue()).isEqualByComparingTo("50.00");
+        assertThat(correction.path("reason").asText()).isEqualTo("补录账单");
+        assertThat(correction.path("confirmedByAccountId").asLong()).isEqualTo(ownerAId);
+
+        JsonNode detail = dataOf(get("/api/v1/applications/" + applicationId + "/expense", owner));
+        assertThat(detail.path("actualAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(detail.path("originalConfirmedAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(detail.path("currentAmount").decimalValue()).isEqualByComparingTo("110.00");
+        assertThat(detail.path("corrections")).hasSize(2);
+        assertThat(detail.path("corrections").get(0).path("correctionId"))
+                .isEqualTo(dataOf(decrease).path("correctionId"));
+        assertThat(detail.path("corrections").get(1).path("correctionId"))
+                .isEqualTo(correction.path("correctionId"));
+        assertThat(detail.path("status").asText()).isEqualTo("SETTLED");
+        assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+
+        BigDecimal storedCurrentAmount = jdbcTemplate.queryForObject("""
+                SELECT actual_amount + (SELECT SUM(difference) FROM expense_correction WHERE expense_id = expense.id)
+                FROM expense WHERE id = ?
+                """, BigDecimal.class, expenseId);
+        assertThat(storedCurrentAmount).isEqualByComparingTo("110.00")
+                .isEqualByComparingTo(detail.path("currentAmount").decimalValue());
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+
+        assertCorrectionTransactions(applicationId, owner, dataOf(decrease), "75.00", "60.00");
+        assertCorrectionTransactions(applicationId, owner, correction, "60.00", "110.00");
+        assertThat(expenseColumn(expenseId, "operation_no")).isEqualTo(CONFIRMATION_OPERATION);
+        List<Map<String, Object>> transactionsBeforeReplay = budgetTransactionsOf(applicationId);
+        assertThat(transactionsBeforeReplay).hasSize(8);
+        HttpResponse<String> replay = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(dataOf(replay)).isEqualTo(dataOf(settlement));
+        assertThat(dataOf(get("/api/v1/applications/" + applicationId + "/expense", owner))).isEqualTo(detail);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsBeforeReplay);
+    }
+
+    private void assertCorrectionTransactions(long applicationId, String owner, JsonNode correction,
+                                              String before, String after) throws Exception {
+        long correctionId = correction.path("correctionId").asLong();
+        String operation = correction.path("operationNumber").asText();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT budget_object, amount_before, amount_after FROM budget_transaction
+                WHERE expense_correction_id = ? AND operation_no = ? AND change_type = 'CORRECTION'
+                ORDER BY id
+                """, correctionId, operation);
+        assertThat(rows).extracting(row -> row.get("BUDGET_OBJECT")).containsExactly("TEAM", "PROJECT");
+        for (Map<String, Object> row : rows) {
+            assertThat((BigDecimal) row.get("AMOUNT_BEFORE")).isEqualByComparingTo(before);
+            assertThat((BigDecimal) row.get("AMOUNT_AFTER")).isEqualByComparingTo(after);
+        }
+        JsonNode page = dataOf(get("/api/v1/teams/" + teamAId + "/budget-transactions?computeApplicationId="
+                + applicationId, owner));
+        int correctionRows = 0;
+        for (JsonNode row : page.path("items")) {
+            if (operation.equals(row.path("operationNumber").asText())) {
+                assertThat(row.path("expenseCorrectionId").asLong()).isEqualTo(correctionId);
+                correctionRows++;
+            }
+        }
+        assertThat(correctionRows).isEqualTo(2);
+    }
+
+    @Test
+    void repeatsOriginalCorrectionAfterLaterChangeAndRejectsDifferentContent() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, owner).statusCode()).isEqualTo(200);
+
+        String firstOperation = "correction-07-original";
+        HttpResponse<String> first = correct(expenseId, firstOperation, "60.00", "账单减免", owner);
+        assertThat(first.statusCode()).isEqualTo(201);
+        assertThat(correct(expenseId, "correction-07-later", "90.00", "补录账单", owner).statusCode()).isEqualTo(201);
+
+        HttpResponse<String> replay = correct(expenseId, firstOperation, "60.00", "账单减免", owner);
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(dataOf(replay)).isEqualTo(dataOf(first));
+        assertError(correct(expenseId, firstOperation, "55.00", "账单减免", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "60.00", "另一个原因", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "0.00", "账单减免", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "60.00", " ", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "60.00", " 账单减免 ", owner), 409, "OPERATION_CONFLICT");
+        assertThat(expenseCorrectionCount(expenseId)).isEqualTo(2);
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(8);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("90.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("90.00");
+    }
+
+    @Test
+    void conflictingSettlementOperationRollsBackCorrectionAndBothBudgetUpdates() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        HttpResponse<String> settlement = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(settlement.statusCode()).isEqualTo(200);
+        List<Map<String, Object>> originalTransactions = budgetTransactionsOf(applicationId);
+
+        assertError(correct(expenseId, CONFIRMATION_OPERATION, "60.00", "账单减免", owner),
+                409, "OPERATION_CONFLICT");
+        assertThat(expenseCorrectionCount(expenseId)).isZero();
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(originalTransactions);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("75.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("75.00");
+        assertThat(dataOf(confirm(expenseId, CONFIRMATION_OPERATION, owner))).isEqualTo(dataOf(settlement));
+    }
+
+    @Test
+    void correctionRequiresSettledExpenseOwnerAndValidInput() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        String operation = "correction-07-validation";
+        assertError(correct(expenseId, operation, "60.00", "账单减免", owner), 409, "INVALID_TRANSITION");
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, owner).statusCode()).isEqualTo(200);
+
+        assertError(correct(expenseId, operation, "60.00", "账单减免", null), 401, "AUTH_REQUIRED");
+        assertError(correct(expenseId, operation, "60.00", "账单减免", accounts.login(MEMBER_A1_USERNAME)),
+                403, "FORBIDDEN");
+        assertError(correct(expenseId, operation, "60.00", "账单减免", accounts.login(OWNER_B_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+        assertError(correct(expenseId, " ", "60.00", "账单减免", owner), 422, "INVALID_INPUT");
+        assertError(correct(expenseId, operation, "60.00", " ", owner), 422, "INVALID_INPUT");
+        assertError(post("/api/v1/expenses/" + expenseId + "/corrections",
+                """
+                {"operationNumber":"wrong-shape","correctedAmount":"60.00","reason":[]}
+                """, owner), 422, "INVALID_INPUT");
+        for (String amount : List.of("75.00", "0.00", "-1.00", "60.001", "10000000000.00")) {
+            assertError(correct(expenseId, operation, amount, "账单减免", owner), 422, "INVALID_AMOUNT");
+        }
+        assertThat(expenseCorrectionCount(expenseId)).isZero();
+        assertThat(budgetTransactionCount(applicationId)).isEqualTo(4);
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("75.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("75.00");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentBudgetLimitChangeChecksLatestConfirmedSpending(boolean teamLimit) throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, owner).statusCode()).isEqualTo(200);
+        String budgetPath = "/api/v1/teams/" + teamAId
+                + (teamLimit ? "/budget" : "/projects/" + projectA1Id + "/budget");
+        String requestBody = objectMapper.writeValueAsString(
+                Map.of(teamLimit ? "totalBudget" : "projectLimit", "90.00"));
+        HttpRequest configure = HttpRequest.newBuilder(URI.create(accounts.url(budgetPath)))
+                .header("Content-Type", "application/json")
+                .header("Cookie", "JSESSIONID=" + owner)
+                .PUT(HttpRequest.BodyPublishers.ofString(requestBody))
+                .build();
+
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            Future<HttpResponse<String>> configuration;
+            try (var connection = jdbcTemplate.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                // 模拟一笔结算后的支出增额已写入两级预算，事务尚未提交。
+                try (var teamUpdate = connection.prepareStatement(
+                        "UPDATE team_budget SET confirmed_expense = 110.00 WHERE team_id = ?");
+                     var projectUpdate = connection.prepareStatement(
+                             "UPDATE project_budget SET confirmed_expense = 110.00 WHERE project_id = ?")) {
+                    teamUpdate.setLong(1, teamAId);
+                    teamUpdate.executeUpdate();
+                    projectUpdate.setLong(1, projectA1Id);
+                    projectUpdate.executeUpdate();
+                }
+                configuration = worker.submit(() -> httpClient.send(configure, HttpResponse.BodyHandlers.ofString()));
+                await().pollInterval(10, TimeUnit.MILLISECONDS).atMost(2, TimeUnit.SECONDS).until(() ->
+                        jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",
+                                Integer.class) == 1);
+                connection.commit();
+            }
+            assertError(configuration.get(5, TimeUnit.SECONDS), 409, "BUDGET_LIMIT_TOO_LOW");
+        } finally {
+            worker.shutdownNow();
+        }
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("110.00");
+    }
+
+    private long expenseCorrectionCount(long expenseId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM expense_correction WHERE expense_id = ?",
+                Long.class, expenseId);
+    }
+
+    private HttpResponse<String> correct(long expenseId, String operation, String amount, String reason,
+                                         String sessionId) throws Exception {
+        return post("/api/v1/expenses/" + expenseId + "/corrections", objectMapper.writeValueAsString(Map.of(
+                "operationNumber", operation, "correctedAmount", amount, "reason", reason)), sessionId);
     }
 
     @Test
@@ -563,6 +837,30 @@ class ExpenseConfirmationTest {
             assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
             assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
             assertThat(budgetTransactionCount(applicationId)).isEqualTo(4);
+
+            try (var connection = jdbcTemplate.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                try (var statement = connection.prepareStatement(
+                        "SELECT id FROM team_budget WHERE team_id = ? FOR UPDATE")) {
+                    statement.setLong(1, teamAId);
+                    statement.executeQuery().close();
+                }
+                requestA = workers.submit(() -> correct(expenseId, "correction-07-concurrent", "60.00", "账单减免", owner));
+                requestB = workers.submit(() -> correct(expenseId, "correction-07-concurrent", "60.00", "账单减免", owner));
+                awaitBlockedRequests(2);
+                connection.commit();
+            }
+
+            responseA = requestA.get(5, TimeUnit.SECONDS);
+            responseB = requestB.get(5, TimeUnit.SECONDS);
+            assertThat(List.of(responseA.statusCode(), responseB.statusCode())).containsExactlyInAnyOrder(201, 200);
+            assertThat(dataOf(responseA)).isEqualTo(dataOf(responseB));
+            assertThat(expenseCorrectionCount(expenseId)).isEqualTo(1);
+            assertThat(teamConfirmedExpense()).isEqualByComparingTo("60.00");
+            assertThat(projectConfirmedExpense()).isEqualByComparingTo("60.00");
+            assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+            assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+            assertThat(budgetTransactionCount(applicationId)).isEqualTo(6);
         } finally {
             workers.shutdownNow();
         }

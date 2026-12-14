@@ -34,6 +34,8 @@ public class BudgetTransaction {
     /** 关联的费用登记；结算与更正流水有值，占用与取消释放流水为空。 */
     private Long expenseId;
 
+    private Long expenseCorrectionId;
+
     /** 预算对象：本行为团队或项目。 */
     private BudgetObject budgetObject;
 
@@ -123,6 +125,14 @@ public class BudgetTransaction {
 
     public void setExpenseId(Long expenseId) {
         this.expenseId = expenseId;
+    }
+
+    public Long getExpenseCorrectionId() {
+        return expenseCorrectionId;
+    }
+
+    public void setExpenseCorrectionId(Long expenseCorrectionId) {
+        this.expenseCorrectionId = expenseCorrectionId;
     }
 
     public BudgetObject getBudgetObject() {

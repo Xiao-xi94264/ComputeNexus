@@ -8,6 +8,7 @@ import com.computenexus.domain.TeamBudget;
 import com.computenexus.dto.TeamBudgetOwnerView;
 import com.computenexus.dto.TeamBudgetUpdateRequest;
 import com.computenexus.dto.TeamBudgetView;
+import com.computenexus.mapper.BudgetOccupationRepository;
 import com.computenexus.mapper.TeamBudgetRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,10 +51,14 @@ public class TeamBudgetConfigurationService {
 
     private final TeamBudgetRepository teamBudgetRepository;
 
+    private final BudgetOccupationRepository budgetOccupationRepository;
+
     public TeamBudgetConfigurationService(TeamBudgetAccessGuard accessGuard,
-                                          TeamBudgetRepository teamBudgetRepository) {
+                                          TeamBudgetRepository teamBudgetRepository,
+                                          BudgetOccupationRepository budgetOccupationRepository) {
         this.accessGuard = accessGuard;
         this.teamBudgetRepository = teamBudgetRepository;
+        this.budgetOccupationRepository = budgetOccupationRepository;
     }
 
     @Transactional
@@ -63,7 +68,8 @@ public class TeamBudgetConfigurationService {
                 request == null ? null : request.totalBudget(), TOTAL_BUDGET_LABEL);
         String requestedCurrency = normalizeCurrency(request == null ? null : request.currency());
 
-        Optional<TeamBudget> existing = teamBudgetRepository.findByTeamId(teamId);
+        // 和更正共用预算行锁，保存整行时使用锁定后的支出与占用。
+        Optional<TeamBudget> existing = budgetOccupationRepository.lockTeamBudget(teamId);
         TeamBudget budget;
         if (existing.isPresent()) {
             budget = existing.get();

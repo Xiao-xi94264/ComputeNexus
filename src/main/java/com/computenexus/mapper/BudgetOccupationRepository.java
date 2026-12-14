@@ -152,13 +152,13 @@ public class BudgetOccupationRepository {
     }
 
     /**
-     * 计入团队已确认支出：确认费用时把实际费用记入团队预算。
+     * 调整团队已确认支出：结算计入实际费用，更正按带符号的差额调整。
      *
      * <p>与同一次结算的占用撤销、流水写入在同一事务内完成；加锁顺序不变，仍由调用方先锁团队再锁项目。
      *
      * @return 实际写入行数；调用方在行数为 0 时按失败处理
      */
-    public int increaseTeamConfirmedExpense(long teamBudgetId, BigDecimal amount) {
+    public int addToTeamConfirmedExpense(long teamBudgetId, BigDecimal amount) {
         return jdbcTemplate.update("""
                 UPDATE team_budget
                 SET confirmed_expense = confirmed_expense + :amount
@@ -169,11 +169,11 @@ public class BudgetOccupationRepository {
     }
 
     /**
-     * 计入项目已确认支出：与团队同额、同事务、同操作编号。
+     * 调整项目已确认支出：与团队同额、同事务、同操作编号。
      *
      * @return 实际写入行数；调用方在行数为 0 时按失败处理
      */
-    public int increaseProjectConfirmedExpense(long projectBudgetId, BigDecimal amount) {
+    public int addToProjectConfirmedExpense(long projectBudgetId, BigDecimal amount) {
         return jdbcTemplate.update("""
                 UPDATE project_budget
                 SET confirmed_expense = confirmed_expense + :amount

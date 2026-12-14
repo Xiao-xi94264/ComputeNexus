@@ -3,15 +3,19 @@ package com.computenexus.service;
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Expense;
+import com.computenexus.domain.ExpenseCorrection;
 import com.computenexus.domain.ExpenseEvidence;
 import com.computenexus.domain.ExpenseItem;
+import com.computenexus.domain.ExpenseStatus;
 import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.ExpenseEvidenceView;
 import com.computenexus.dto.ExpenseItemView;
+import com.computenexus.mapper.ExpenseCorrectionRepository;
 import com.computenexus.mapper.ExpenseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -30,10 +34,14 @@ public class ExpenseQueryService {
 
     private final ExpenseRepository expenseRepository;
 
+    private final ExpenseCorrectionRepository correctionRepository;
+
     private final ApplicationViewScope applicationViewScope;
 
-    public ExpenseQueryService(ExpenseRepository expenseRepository, ApplicationViewScope applicationViewScope) {
+    public ExpenseQueryService(ExpenseRepository expenseRepository, ExpenseCorrectionRepository correctionRepository,
+                               ApplicationViewScope applicationViewScope) {
         this.expenseRepository = expenseRepository;
+        this.correctionRepository = correctionRepository;
         this.applicationViewScope = applicationViewScope;
     }
 
@@ -68,11 +76,17 @@ public class ExpenseQueryService {
         List<ExpenseEvidenceView> evidences = expenseRepository.findEvidencesByExpenseId(expense.getId()).stream()
                 .map(this::toEvidenceView)
                 .toList();
+        boolean settled = expense.getStatus() == ExpenseStatus.SETTLED;
+        BigDecimal originalAmount = settled ? expense.getActualAmount() : null;
+        List<ExpenseCorrection> corrections = settled ? correctionRepository.findByExpenseId(expense.getId()) : null;
+        BigDecimal currentAmount = settled
+                ? corrections.stream().map(ExpenseCorrection::difference).reduce(originalAmount, BigDecimal::add)
+                : null;
         return new ExpenseDetail(expense.getId(), expense.getApplicationId(), expense.getRegistrarAccountId(),
                 expense.getRegistrarUsername(), expense.getOriginalRegistrarAccountId(),
                 expense.getCurrency(), expense.getActualAmount(),
                 expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
-                expense.isSimulatedBusinessData(), items, evidences);
+                expense.isSimulatedBusinessData(), items, evidences, originalAmount, currentAmount, corrections);
     }
 
     private ExpenseItemView toItemView(ExpenseItem item) {
