@@ -1,6 +1,8 @@
 package com.computenexus.recommendations;
 
 import com.computenexus.support.AccountSessionFixture;
+import com.computenexus.support.RecommendationFixtures;
+import com.computenexus.support.RecommendationFixtures.OfferRow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -10,19 +12,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.sql.PreparedStatement;
-import java.sql.Statement;
-import java.sql.Timestamp;
-import java.time.Duration;
-import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -56,8 +51,6 @@ class HardConditionMatchTest {
 
     private static final String PATH = "/api/v1/recommendation-requests";
 
-    private static final String TWO_GPU_CONFIG = "2 x RTX 4090 / 32 vCPU / 128GB / 1TB NVMe";
-
     @LocalServerPort
     private int port;
 
@@ -71,10 +64,11 @@ class HardConditionMatchTest {
 
     private AccountSessionFixture accounts;
 
-    private int offerSequence;
+    private RecommendationFixtures fixtures;
 
     @BeforeEach
     void prepareAccounts() throws Exception {
+        fixtures = new RecommendationFixtures(jdbcTemplate);
         cleanTables();
         accounts = new AccountSessionFixture(port, objectMapper);
         accounts.register(REQUESTER_USERNAME);
@@ -85,32 +79,25 @@ class HardConditionMatchTest {
 
     @AfterEach
     void cleanTables() {
-        // 共享 H2 内存库在测试类之间保留数据：按外键方向先清明细表。
-        jdbcTemplate.update("DELETE FROM recommendation_result");
-        jdbcTemplate.update("DELETE FROM recommendation_request");
-        jdbcTemplate.update("DELETE FROM reference_quote");
-        jdbcTemplate.update("DELETE FROM offer");
-        jdbcTemplate.update("DELETE FROM gpu_model");
-        jdbcTemplate.update("DELETE FROM platform");
-        jdbcTemplate.update("DELETE FROM account");
+        fixtures.cleanAll();
     }
 
     @Test
     void matchedCandidatesMeetVerifiableConditionsBudgetAndEntry() throws Exception {
         // 唯一应进入结果的方案：2 卡、有效报价 210.00 CNY、入口已确认可用。
-        OfferRow matching = insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(),
+        OfferRow matching = fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
         // 其余方案各违反一项必须条件，均不得出现在预算内推荐中。
-        insertOffer(2, "15.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
-        insertOffer(4, "1.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "UNCONFIRMED");
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_INVALID");
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", historicalQuote(), "CONFIRMED_AVAILABLE");
-        insertOffer(2, "10.00", "5.00", "5.00", "USD", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "15.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(4, "1.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "UNCONFIRMED");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_INVALID");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "USD", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
         // 必收项缺失：预计总费用不完整，缺费方案不进入预算内推荐。
-        insertOffer(2, "10.00", "5.00", null, "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", null, "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
         // 待核验报价：尚无成功核验结果，同样不进入预算内推荐。
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", null, "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", null, "CONFIRMED_AVAILABLE");
 
         JsonNode conditions = objectMapper.readTree("{\"gpuCount\":2,\"maxTotalCost\":250.00}");
         HttpResponse<String> response = post(submissionBody(conditions, 10, "250.00", "CNY"),
@@ -131,7 +118,7 @@ class HardConditionMatchTest {
         assertThat(result.path("offerId").asLong()).isEqualTo(matching.id());
         assertThat(result.path("gpuModelName").asText()).isEqualTo("NVIDIA RTX 4090");
         assertThat(result.path("gpuCount").asInt()).isEqualTo(2);
-        assertThat(result.path("configuration").asText()).isEqualTo(TWO_GPU_CONFIG);
+        assertThat(result.path("configuration").asText()).isEqualTo(RecommendationFixtures.TWO_GPU_CONFIG);
         assertThat(result.path("estimatedTotalCost").decimalValue()).isEqualByComparingTo("210.00");
         assertThat(result.path("currency").asText()).isEqualTo("CNY");
         assertThat(result.path("status").asText()).isEqualTo("MATCHED");
@@ -169,7 +156,7 @@ class HardConditionMatchTest {
 
     @Test
     void unverifiableMustConditionsYieldNoMatchKeepingOriginalConditions() throws Exception {
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
 
         // 显存只在 gpu_model.parameters 自由文本里：按 3-3 的已确认结论不得当作达标证据。
         JsonNode vram = objectMapper.readTree("{\"gpuCount\":2,\"minGpuMemoryGb\":24}");
@@ -207,7 +194,7 @@ class HardConditionMatchTest {
     @Test
     void maxTotalCostConditionAppliesWithinRequestCurrency() throws Exception {
         // 预算 1000.00 充足，但总费用上限 200.00：预计总费用 210.00 仍超出上限，不进入结果。
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
 
         JsonNode tooLow = objectMapper.readTree("{\"gpuCount\":2,\"maxTotalCost\":200.00}");
         HttpResponse<String> rejected = post(submissionBody(tooLow, 10, "1000.00", "CNY"),
@@ -229,7 +216,7 @@ class HardConditionMatchTest {
     void missingInputIsReportedBeforeUnverifiableCondition() throws Exception {
         // 缺租用时长且含无法核实的显存要求：输入完整性优先，按待补充保存（规格第 2 节）。
         // 补答时长后由 04 票重新判断，此时无法核实条件仍不产生达标候选。
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
         JsonNode conditions = objectMapper.readTree("{\"gpuCount\":2,\"minGpuMemoryGb\":24}");
         HttpResponse<String> response = post("""
                 {"content":"为训练任务选两台 4090","mustSatisfyConditions":{"gpuCount":2,"minGpuMemoryGb":24},
@@ -245,7 +232,7 @@ class HardConditionMatchTest {
 
     @Test
     void savedResultKeepsSnapshotWhenEntryLaterBecomesInvalid() throws Exception {
-        OfferRow offer = insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(),
+        OfferRow offer = fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
         JsonNode data = dataOf(post(submissionBody(null, 10, "250.00", "CNY"),
                 accounts.login(REQUESTER_USERNAME)));
@@ -266,7 +253,7 @@ class HardConditionMatchTest {
 
     @Test
     void missingDurationOrBudgetLeavesRequestPendingInput() throws Exception {
-        insertOffer(2, "10.00", "5.00", "5.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
 
         // 缺预算币种与金额：无法判断预算是否满足，按待补充保存。
         HttpResponse<String> noBudget = post("""
@@ -353,8 +340,8 @@ class HardConditionMatchTest {
 
     @Test
     void candidatesKeepStableOfferIdOrderWithoutPreferences() throws Exception {
-        OfferRow first = insertOffer(2, "5.00", "0.00", "0.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
-        OfferRow second = insertOffer(2, "6.00", "0.00", "0.00", "CNY", validQuote(), "CONFIRMED_AVAILABLE");
+        OfferRow first = fixtures.insertOffer(2, "5.00", "0.00", "0.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
+        OfferRow second = fixtures.insertOffer(2, "6.00", "0.00", "0.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
 
         String session = accounts.login(REQUESTER_USERNAME);
         JsonNode firstResponse = dataOf(post(submissionBody(null, 10, "250.00", "CNY"), session));
@@ -369,15 +356,6 @@ class HardConditionMatchTest {
         assertThat(secondResponse.path("recommendationResults"))
                 .extracting(node -> node.path("offerId").asLong())
                 .containsExactly(firstId, secondId);
-    }
-
-    private Instant validQuote() {
-        return Instant.now().minus(Duration.ofHours(2));
-    }
-
-    /** 历史报价：核验 48 小时前，到期 24 小时前，已超过报价有效期。 */
-    private Instant historicalQuote() {
-        return Instant.now().minus(Duration.ofHours(48));
     }
 
     private String submissionBody(JsonNode conditions, Number durationHours, String budget, String currency)
@@ -453,68 +431,5 @@ class HardConditionMatchTest {
         return jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM recommendation_result WHERE recommendation_request_id = ?",
                 Long.class, requestId);
-    }
-
-    /** 建方案时写入库内的编号、报价编号与官方租赁入口地址，供验收断言使用。 */
-    private record OfferRow(long id, long quoteId, String entryUrl) {
-    }
-
-    private OfferRow insertOffer(int gpuCount, String unitPrice, String fixedFee, String mandatoryFee,
-                                 String currency, Instant verifiedAt, String entryStatus) {
-        offerSequence++;
-        long platformId = insertPlatform("https://recommend-platform-" + offerSequence + ".example");
-        long gpuModelId = insertGpuModel("https://recommend-vendor-" + offerSequence + ".example");
-        String sourceUrl = "https://recommend-platform-" + offerSequence + ".example/offers/x";
-        String entryUrl = "https://rent.example/recommend/" + offerSequence;
-
-        jdbcTemplate.update("INSERT INTO offer (platform_id, gpu_model_id, gpu_count, configuration, "
-                        + "source_url, rental_entry_url, entry_status) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                platformId, gpuModelId, gpuCount, TWO_GPU_CONFIG, sourceUrl, entryUrl, entryStatus);
-        long offerId = jdbcTemplate.queryForObject("SELECT id FROM offer WHERE source_url = ?",
-                Long.class, sourceUrl);
-
-        // 未提供核验时间表示该方案尚无报价（待核验报价），不能进入预算内推荐。
-        if (verifiedAt == null) {
-            return new OfferRow(offerId, 0L, entryUrl);
-        }
-        KeyHolder keyHolder = new GeneratedKeyHolder();
-        Instant verification = verifiedAt;
-        jdbcTemplate.update(connection -> {
-            PreparedStatement statement = connection.prepareStatement(
-                    "INSERT INTO reference_quote (offer_id, source_url, currency, billing_mode, unit_price, "
-                            + "fixed_fee, billing_quantity, mandatory_fee, verified_at, expires_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
-            statement.setLong(1, offerId);
-            statement.setString(2, sourceUrl + "/quote");
-            statement.setString(3, currency);
-            statement.setString(4, "PER_GPU_HOUR");
-            statement.setBigDecimal(5, new BigDecimal(unitPrice));
-            statement.setBigDecimal(6, fixedFee == null ? null : new BigDecimal(fixedFee));
-            statement.setBigDecimal(7, new BigDecimal("2.0000"));
-            statement.setBigDecimal(8, mandatoryFee == null ? null : new BigDecimal(mandatoryFee));
-            statement.setTimestamp(9, Timestamp.from(verification));
-            statement.setTimestamp(10, Timestamp.from(verification.plus(Duration.ofHours(24))));
-            return statement;
-        }, keyHolder);
-        long quoteId = keyHolder.getKey().longValue();
-        return new OfferRow(offerId, quoteId, entryUrl);
-    }
-
-    private long insertPlatform(String sourceUrl) {
-        jdbcTemplate.update("INSERT INTO platform (name, source_url, quote_validity_hours) VALUES (?, ?, ?)",
-                "推荐平台", sourceUrl, 24);
-        Long id = jdbcTemplate.queryForObject("SELECT id FROM platform WHERE source_url = ?",
-                Long.class, sourceUrl);
-        assertThat(id).isNotNull();
-        return id;
-    }
-
-    private long insertGpuModel(String sourceUrl) {
-        jdbcTemplate.update("INSERT INTO gpu_model (name, parameters, source_url) VALUES (?, ?, ?)",
-                "NVIDIA RTX 4090", "24GB GDDR6X", sourceUrl);
-        Long id = jdbcTemplate.queryForObject("SELECT id FROM gpu_model WHERE source_url = ?",
-                Long.class, sourceUrl);
-        assertThat(id).isNotNull();
-        return id;
     }
 }

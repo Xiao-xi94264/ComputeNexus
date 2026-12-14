@@ -4,6 +4,8 @@ import org.springframework.data.annotation.Id;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 选型需求聚合根（Spring Data JDBC 实体）：保存用户条件及当前过程。
@@ -42,6 +44,24 @@ public class RecommendationRequest {
 
     /** 记录时间。 */
     private Instant recordedAt;
+
+    /**
+     * 尚未明确、又会影响选型结果的关键信息，按追问顺序返回。
+     *
+     * <p>缺租用时长时无法计算预计总费用，缺预算金额或币种时无法判断预算符合，
+     * 两者都会让推荐停在待补充（规格第 2 节）。条件的完整性由本方法统一判定，
+     * 创建需求与接受回答后的重新判断共用同一口径。
+     */
+    public List<ClarificationKind> missingKeyInputs() {
+        List<ClarificationKind> missing = new ArrayList<>();
+        if (rentalDurationHours == null) {
+            missing.add(ClarificationKind.RENTAL_DURATION);
+        }
+        if (budgetAmount == null || currency == null) {
+            missing.add(ClarificationKind.BUDGET);
+        }
+        return List.copyOf(missing);
+    }
 
     public Long getId() {
         return id;
