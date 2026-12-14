@@ -1,0 +1,3 @@
+platformId,gpuModelId,gpuCount,configuration,offerSourceUrl,rentalEntryUrl,quoteSourceUrl,verifiedAt,currency,billingMode,unitPrice,fixedFee,billingQuantity,mandatoryFee
+1,1,1,Secure Cloud 20 vCPU / 125 GB RAM / 容器盘另计,https://www.runpod.io/pricing/#gpu-h100-sxm,https://console.runpod.io/deploy?gpu=H100+SXM,https://www.runpod.io/pricing,2026-12-14T10:48:44Z,USD,PER_GPU_HOUR,4.39,,,
+2,1,1,按需实例 26 vCPU / 225 GiB RAM / 2.75 TiB SSD / 适用税费另计,https://lambda.com/pricing,https://lambda.com/sign-up,https://lambda.com/pricing,2026-12-14T10:48:44Z,USD,PER_GPU_HOUR,4.89,,,

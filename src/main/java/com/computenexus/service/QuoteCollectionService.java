@@ -103,7 +103,7 @@ public class QuoteCollectionService {
         QuoteCollectionResult result;
         try {
             result = collector.collect(
-                    new QuoteCollectionTarget(offerId, platform.getId(), platform.getName(), offer.getSourceUrl()));
+                    new QuoteCollectionTarget(offerId, platform.getId(), platform.getName(), offer.getGpuCount(), offer.getSourceUrl()));
         } catch (RuntimeException e) {
             recordFailedRun(platform, offerId, e);
             throw e;

@@ -8,10 +8,12 @@ package com.computenexus.service;
  * @param offerId        算力租赁方案编号
  * @param platformId     第三方平台编号
  * @param platformName   第三方平台名称
+ * @param gpuCount       方案卡数
  * @param offerSourceUrl 方案来源链接：第三方平台的方案公开页面
  */
 public record QuoteCollectionTarget(long offerId,
                                     long platformId,
                                     String platformName,
+                                    int gpuCount,
                                     String offerSourceUrl) {
 }
