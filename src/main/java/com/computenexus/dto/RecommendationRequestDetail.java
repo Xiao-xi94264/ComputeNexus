@@ -26,5 +26,7 @@ public record RecommendationRequestDetail(long requestId,
                                           String currency,
                                           Instant recordedAt,
                                           List<RecommendationClarificationView> clarifications,
-                                          List<RecommendationResultView> recommendationResults) {
+                                          List<RecommendationResultView> recommendationResults,
+                                          List<RecommendationResultView> alternatives,
+                                          JsonNode noMatchReasons) {
 }

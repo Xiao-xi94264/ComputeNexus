@@ -29,5 +29,6 @@ public record RecommendationResultView(long resultId,
                                        OfferEntryStatus entryStatus,
                                        String rentalEntryUrl,
                                        Instant recordedAt,
-                                       JsonNode sortBasis) {
+                                       JsonNode sortBasis,
+                                       JsonNode unmetConditions) {
 }

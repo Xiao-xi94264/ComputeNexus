@@ -5,6 +5,7 @@ import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Offer;
 import com.computenexus.dto.CostEstimateResponse;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 
 import java.math.BigDecimal;
 import java.util.Iterator;
@@ -127,42 +128,37 @@ public final class RecommendationConditions {
                 minCpu, minMemory, minStorage);
     }
 
-    /**
-     * 是否存在无法核实的条件（显存或配套配置最低要求）。
-     *
-     * <p>含这类条件时没有任何方案能被确认满足全部必须条件，调用方按无匹配方案处理，
-     * 不把 UNDETERMINED 当作达标。
-     */
-    public boolean hasUnverifiableRequirement() {
-        return minGpuMemoryGbRequired || minCpu != null || minMemory != null || minStorage != null;
-    }
-
-    /**
-     * 方案是否已确认满足全部必须条件。
-     *
-     * <p>只有可核实条件都通过、且不存在无法核实条件时才返回 {@code true}；
-     * 无法核实条件一律视为未被确认满足，避免把未知当达标。
-     *
-     * @param offer        读取到的方案
-     * @param cost         该方案的预计总费用（调用方已保证报价有效且费用完整）
-     * @param budgetCurrency 本次预算的币种，总费用上限只在同币种内比较
-     */
-    public boolean confirmedSatisfiedBy(Offer offer, CostEstimateResponse cost, String budgetCurrency) {
-        if (hasUnverifiableRequirement()) {
-            return false;
-        }
+    /** 记录已知差距，以及无法从结构化数据核实的条件。 */
+    void explainGaps(Offer offer, CostEstimateResponse cost, String budgetCurrency, ArrayNode gaps) {
         if (gpuCount != null && offer.getGpuCount() != gpuCount) {
-            return false;
+            gaps.addObject().put("field", "gpuCount").put("reason", "DIFFERENT_VALUE")
+                    .put("expected", gpuCount).put("actual", offer.getGpuCount())
+                    .put("difference", (long) offer.getGpuCount() - gpuCount);
         }
-        if (maxTotalCost != null && !withinMaxTotalCost(cost, budgetCurrency)) {
-            return false;
+        if (Boolean.FALSE.equals(BudgetEligibility.withinBudget(cost, maxTotalCost, budgetCurrency))) {
+            addAmountGap(gaps, "maxTotalCost", maxTotalCost, cost.estimatedTotalCost());
         }
-        return true;
+        if (minGpuMemoryGbRequired) {
+            addUnverifiable(gaps, "minGpuMemoryGb");
+        }
+        if (minCpu != null) {
+            addUnverifiable(gaps, "minCpu");
+        }
+        if (minMemory != null) {
+            addUnverifiable(gaps, "minMemory");
+        }
+        if (minStorage != null) {
+            addUnverifiable(gaps, "minStorage");
+        }
     }
 
-    private boolean withinMaxTotalCost(CostEstimateResponse cost, String budgetCurrency) {
-        // 与预算判断共用同一口径：同币种、预计总费用不超过上限；无法比较时按不满足处理。
-        return Boolean.TRUE.equals(BudgetEligibility.withinBudget(cost, maxTotalCost, budgetCurrency));
+    static void addAmountGap(ArrayNode gaps, String field, BigDecimal limit, BigDecimal total) {
+        gaps.addObject().put("field", field).put("reason", "OVER_LIMIT")
+                .put("expected", limit).put("actual", total).put("difference", total.subtract(limit));
+    }
+
+    private static void addUnverifiable(ArrayNode gaps, String field) {
+        gaps.addObject().put("field", field).put("reason", "UNVERIFIABLE");
     }
 
     /**

@@ -2,15 +2,20 @@ package com.computenexus.service;
 
 import com.computenexus.domain.RecommendationClarification;
 import com.computenexus.domain.RecommendationRequest;
+import com.computenexus.domain.RecommendationRequestStatus;
+import com.computenexus.domain.RecommendationResultStatus;
 import com.computenexus.dto.RecommendationClarificationView;
 import com.computenexus.dto.RecommendationRequestDetail;
 import com.computenexus.dto.RecommendationResultView;
 import com.computenexus.mapper.RecommendationRequestRepository;
 import com.computenexus.mapper.RecommendationResultRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 选型需求本人查询：返回已保存的条件、状态、追问记录与本次筛选结果。
@@ -81,15 +86,36 @@ public class RecommendationRequestQueryService {
                         offerQueryService.publicRentalEntryUrl(result.getEntryStatus(),
                                 result.getRentalEntryUrl()),
                         result.getRecordedAt(),
-                        RecommendationStoredJson.read(objectMapper, result.getSortBasis(), request.getId(), "排序依据")))
+                        RecommendationStoredJson.read(objectMapper, result.getSortBasis(), request.getId(), "排序依据"),
+                        RecommendationStoredJson.read(objectMapper, result.getUnmetConditions(), request.getId(),
+                                "未满足的条件")))
                 .toList();
+        boolean noMatch = request.getStatus() == RecommendationRequestStatus.NO_MATCH;
+        List<RecommendationResultView> alternatives = noMatch ? results.stream()
+                .filter(result -> result.status() == RecommendationResultStatus.ALTERNATIVE)
+                .toList() : null;
         return new RecommendationRequestDetail(request.getId(), request.getContent(), request.getStatus(),
                 RecommendationStoredJson.read(objectMapper, request.getMustSatisfyConditions(),
                         request.getId(), "条件或偏好"),
                 RecommendationStoredJson.read(objectMapper, request.getSortPreferences(),
                         request.getId(), "条件或偏好"),
                 request.getRentalDurationHours(), request.getBudgetAmount(), request.getCurrency(),
-                request.getRecordedAt(), clarifications, results);
+                request.getRecordedAt(), clarifications, noMatch ? List.of() : results,
+                alternatives, noMatch ? summarizeReasons(alternatives) : null);
+    }
+
+    private JsonNode summarizeReasons(List<RecommendationResultView> alternatives) {
+        Set<JsonNode> reasons = new LinkedHashSet<>();
+        for (RecommendationResultView alternative : alternatives) {
+            for (JsonNode gap : alternative.unmetConditions()) {
+                reasons.add(objectMapper.createObjectNode()
+                        .put("field", gap.path("field").asText()).put("reason", gap.path("reason").asText()));
+            }
+        }
+        if (reasons.isEmpty()) {
+            reasons.add(objectMapper.createObjectNode().put("reason", "NO_COMPARABLE_ALTERNATIVE_RECORDED"));
+        }
+        return objectMapper.createArrayNode().addAll(reasons);
     }
 
     private RecommendationClarificationView clarificationView(RecommendationClarification clarification,

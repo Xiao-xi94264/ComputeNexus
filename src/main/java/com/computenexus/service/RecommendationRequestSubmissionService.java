@@ -103,11 +103,10 @@ public class RecommendationRequestSubmissionService {
             request.setStatus(RecommendationRequestStatus.PENDING_INPUT);
             results = List.of();
         } else {
-            results = recommendationScreeningService.screen(input.rentalDurationHours(), input.amount(),
+            var screening = recommendationScreeningService.screen(input.rentalDurationHours(), input.amount(),
                     input.currency(), conditions, preferences, recordedAt);
-            request.setStatus(results.isEmpty()
-                    ? RecommendationRequestStatus.NO_MATCH
-                    : RecommendationRequestStatus.MATCHED);
+            request.setStatus(screening.status());
+            results = screening.results();
         }
 
         long requestId = recommendationRequestWriteRepository.insert(request);

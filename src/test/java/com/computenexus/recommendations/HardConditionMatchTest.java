@@ -155,6 +155,71 @@ class HardConditionMatchTest {
     }
 
     @Test
+    void noMatchExplainsSavedAlternativesWithoutChangingConfirmedInputs() throws Exception {
+        OfferRow overBudget = fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
+                "CONFIRMED_AVAILABLE");
+        OfferRow fewerCards = fixtures.insertOffer(1, "5.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
+                "CONFIRMED_AVAILABLE");
+        OfferRow otherCurrency = fixtures.insertOffer(2, "1.00", "5.00", "5.00", "USD", fixtures.validQuote(),
+                "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(),
+                "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "UNCONFIRMED");
+
+        JsonNode conditions = objectMapper.readTree("{\"gpuCount\":2,\"maxTotalCost\":200.00}");
+        String session = accounts.login(REQUESTER_USERNAME);
+        HttpResponse<String> response = post(submissionBody(conditions, 10, "180.00", "CNY"), session);
+        assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(201);
+        JsonNode data = dataOf(response);
+        assertThat(data.path("status").asText()).isEqualTo("NO_MATCH");
+        assertThat(data.path("recommendationResults")).isEmpty();
+        assertThat(data.path("noMatchReasons")).hasSize(4);
+        JsonNode alternatives = data.path("alternatives");
+        assertThat(alternatives).hasSize(3);
+        assertThat(alternatives.get(0).path("offerId").asLong()).isEqualTo(overBudget.id());
+        assertThat(alternatives.get(0).path("status").asText()).isEqualTo("ALTERNATIVE");
+        JsonNode amountGaps = alternatives.get(0).path("unmetConditions");
+        assertThat(amountGaps).hasSize(2);
+        assertThat(amountGaps.get(0).path("field").asText()).isEqualTo("budgetAmount");
+        assertThat(amountGaps.get(0).path("difference").decimalValue()).isEqualByComparingTo("30.00");
+        assertThat(amountGaps.get(1).path("field").asText()).isEqualTo("maxTotalCost");
+        assertThat(amountGaps.get(1).path("difference").decimalValue()).isEqualByComparingTo("10.00");
+        assertThat(alternatives.get(1).path("offerId").asLong()).isEqualTo(fewerCards.id());
+        JsonNode cardGap = alternatives.get(1).path("unmetConditions").get(0);
+        assertThat(cardGap.path("field").asText()).isEqualTo("gpuCount");
+        assertThat(cardGap.path("expected").asInt()).isEqualTo(2);
+        assertThat(cardGap.path("actual").asInt()).isEqualTo(1);
+        assertThat(alternatives.get(2).path("offerId").asLong()).isEqualTo(otherCurrency.id());
+        JsonNode currencyGap = alternatives.get(2).path("unmetConditions").get(0);
+        assertThat(currencyGap.path("reason").asText()).isEqualTo("CURRENCY_MISMATCH");
+        assertThat(currencyGap.has("difference")).isFalse();
+
+        long requestId = data.path("requestId").asLong();
+        assertThat(resultCount(requestId)).isEqualTo(3);
+        JsonNode readBack = dataOf(get(PATH + "/" + requestId, session));
+        assertThat(readBack.path("alternatives")).isEqualTo(alternatives);
+        assertThat(readBack.path("noMatchReasons")).isEqualTo(data.path("noMatchReasons"));
+        assertThat(readBack.path("mustSatisfyConditions")).isEqualTo(conditions);
+        assertThat(readBack.path("budgetAmount").decimalValue()).isEqualByComparingTo("180.00");
+        assertThat(readBack.path("currency").asText()).isEqualTo("CNY");
+    }
+
+    @Test
+    void noMatchWithoutComparableOffersCanBeReadBack() throws Exception {
+        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(),
+                "CONFIRMED_AVAILABLE");
+        String session = accounts.login(REQUESTER_USERNAME);
+        JsonNode submitted = dataOf(post(submissionBody(null, 10, "180.00", "CNY"), session));
+        JsonNode readBack = dataOf(get(PATH + "/" + submitted.path("requestId").asLong(), session));
+        assertThat(readBack.path("status").asText()).isEqualTo("NO_MATCH");
+        assertThat(readBack.path("alternatives").isArray()).isTrue();
+        assertThat(readBack.path("alternatives")).isEmpty();
+        assertThat(readBack.path("noMatchReasons").get(0).path("reason").asText())
+                .isEqualTo("NO_COMPARABLE_ALTERNATIVE_RECORDED");
+    }
+
+
+    @Test
     void unverifiableMustConditionsYieldNoMatchKeepingOriginalConditions() throws Exception {
         fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
 
@@ -168,7 +233,10 @@ class HardConditionMatchTest {
         assertThat(vramData.path("recommendationResults")).isEmpty();
         // 原条件原样保存，不做自动放宽。
         assertThat(vramData.path("mustSatisfyConditions")).isEqualTo(vram);
-        assertThat(resultCount(vramData.path("requestId").asLong())).isZero();
+        assertThat(resultCount(vramData.path("requestId").asLong())).isEqualTo(1);
+        JsonNode vramGap = vramData.path("alternatives").get(0).path("unmetConditions").get(0);
+        assertThat(vramGap.path("field").asText()).isEqualTo("minGpuMemoryGb");
+        assertThat(vramGap.path("reason").asText()).isEqualTo("UNVERIFIABLE");
         assertThat(requestStatus(vramData.path("requestId").asLong())).isEqualTo("NO_MATCH");
 
         // 配套配置为自由文本的 CPU、内存、存储最低要求同样无法核实（3-3 已确认口径）。
@@ -180,7 +248,8 @@ class HardConditionMatchTest {
         assertThat(configData.path("status").asText()).isEqualTo("NO_MATCH");
         assertThat(configData.path("recommendationResults")).isEmpty();
         assertThat(configData.path("mustSatisfyConditions")).isEqualTo(configuration);
-        assertThat(resultCount(configData.path("requestId").asLong())).isZero();
+        assertThat(resultCount(configData.path("requestId").asLong())).isEqualTo(1);
+        assertThat(configData.path("alternatives").get(0).path("unmetConditions")).hasSize(2);
 
         // 显存要求允许用户按自由文本写法提交（如「24GB」）：不因写法拒绝整单，仍按无法核实处理。
         JsonNode vramText = objectMapper.readTree("{\"minGpuMemoryGb\":\"24GB\"}");
