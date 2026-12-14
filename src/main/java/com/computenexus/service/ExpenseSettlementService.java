@@ -158,6 +158,13 @@ public class ExpenseSettlementService {
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, TEAM_BUDGET_MISSING_MESSAGE));
         ComputeApplication application = computeApplicationRepository.findById(expense.getApplicationId())
                 .orElseThrow(() -> new BizException(ErrorCode.INTERNAL_ERROR, APPLICATION_MISSING_MESSAGE));
+        // 等待团队预算锁期间，另一笔确认请求可能已经完成了同一登记的结算。
+        if (application.getStatus() == ComputeApplicationStatus.SETTLED) {
+            Expense settledExpense = reload(expenseId);
+            if (settledExpense.getStatus() == ExpenseStatus.SETTLED) {
+                return replayOf(settledExpense, operationNumber);
+            }
+        }
         if (application.getStatus() != ComputeApplicationStatus.PENDING_EXPENSE_CONFIRMATION) {
             throw invalidTransition(APPLICATION_TRANSITION_MESSAGE + "：" + application.getStatus().name());
         }
