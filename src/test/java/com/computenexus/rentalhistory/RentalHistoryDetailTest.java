@@ -199,7 +199,7 @@ class RentalHistoryDetailTest {
         assertError(get(detailPath(otherTeam, application), ownerSession), 404, "RENTAL_RECORD_NOT_FOUND");
         assertError(get(detailPath(otherTeam, otherTeamApplication), ownerSession), 404, "RENTAL_RECORD_NOT_FOUND");
         assertError(get(detailPath(teamId, application), null), 401, "AUTH_REQUIRED");
-        assertError(get("/api/v1/teams/abc/rental-history/" + application, ownerSession), 404, "RENTAL_RECORD_NOT_FOUND");
+        assertError(get("/api/v1/teams/abc/rental-history/" + application, ownerSession), 400, "INVALID_INPUT");
         assertError(get("/api/v1/teams/" + teamId + "/rental-history/abc", ownerSession), 404, "RENTAL_RECORD_NOT_FOUND");
 
         HttpResponse<String> removal = send(request(
@@ -216,19 +216,26 @@ class RentalHistoryDetailTest {
 
     @Test
     void showsMissingExpenseLabelAndKeepsSavedSnapshotAfterQuoteUpdate() throws Exception {
-        long application = insertApplication(teamId, projectId, memberId, "APPROVED", "100.00");
-        insertSnapshot(application, "详情平台", "16 vCPU", "1.00");
+        long updatedPlatform = insert("platform", Map.of("name", "报价更新平台",
+                "source_url", "https://quote-update.example", "quote_validity_hours", 24));
+        long updatedGpu = insert("gpu_model", Map.of("name", "A100", "parameters", "80 GB",
+                "source_url", "https://gpu.example/quote-update"));
+        long updatedOffer = insert("offer", Map.of("platform_id", updatedPlatform, "gpu_model_id", updatedGpu,
+                "gpu_count", 1, "configuration", "16 vCPU", "source_url", "https://quote-update.example/a100",
+                "entry_status", "CONFIRMED_AVAILABLE"));
+        long application = insertApplication(teamId, projectId, memberId, "APPROVED", "100.00", updatedOffer);
+        insertSnapshot(application, updatedOffer, "报价更新平台", "16 vCPU", "1.00");
 
-        jdbcTemplate.update("UPDATE offer SET configuration = ? WHERE id = ?", "32 vCPU", offerId);
-        jdbcTemplate.update("UPDATE gpu_model SET name = ? WHERE id = ?", "H100", gpuModelId);
-        insert("reference_quote", Map.of("offer_id", offerId, "source_url", "https://detail.example/a100",
+        jdbcTemplate.update("UPDATE offer SET configuration = ? WHERE id = ?", "32 vCPU", updatedOffer);
+        jdbcTemplate.update("UPDATE gpu_model SET name = ? WHERE id = ?", "H100", updatedGpu);
+        insert("reference_quote", Map.of("offer_id", updatedOffer, "source_url", "https://quote-update.example/a100",
                 "currency", "CNY", "billing_mode", "按卡时", "unit_price", new BigDecimal("2.00"),
                 "verified_at", Timestamp.valueOf("2026-02-01 00:00:00"),
                 "expires_at", Timestamp.valueOf("2026-03-01 00:00:00")));
-        assertThat(jdbcTemplate.queryForObject("SELECT configuration FROM offer WHERE id = ?", String.class, offerId))
-                .isEqualTo("32 vCPU");
+        assertThat(jdbcTemplate.queryForObject("SELECT configuration FROM offer WHERE id = ?", String.class,
+                updatedOffer)).isEqualTo("32 vCPU");
         assertThat(jdbcTemplate.queryForObject("SELECT unit_price FROM reference_quote WHERE offer_id = ?",
-                BigDecimal.class, offerId)).isEqualByComparingTo("2.00");
+                BigDecimal.class, updatedOffer)).isEqualByComparingTo("2.00");
 
         HttpResponse<String> response = get(detailPath(teamId, application), ownerSession);
         assertThat(response.statusCode()).isEqualTo(200);
@@ -237,15 +244,59 @@ class RentalHistoryDetailTest {
         assertThat(detail.path("expenseStatusLabel").asText()).isEqualTo("尚无费用登记");
         assertThat(detail.has("expense")).isFalse();
         assertThat(detail.path("approvalRecords")).isEmpty();
+        assertThat(detail.path("budgetTransactions")).isEmpty();
 
         JsonNode snapshot = detail.path("snapshot");
         assertThat(snapshot.path("configuration").asText()).isEqualTo("16 vCPU");
         assertThat(snapshot.path("gpuModelName").asText()).isEqualTo("A100");
-        assertThat(snapshot.path("platformName").asText()).isEqualTo("详情平台");
+        assertThat(snapshot.path("platformName").asText()).isEqualTo("报价更新平台");
         assertThat(snapshot.path("unitPrice").decimalValue()).isEqualByComparingTo("1.00");
 
         HttpResponse<String> memberResponse = get(detailPath(teamId, application), memberSession);
         assertThat(data(memberResponse).path("expenseStatusLabel").asText()).isEqualTo("尚无费用登记");
+    }
+
+    @Test
+    void showsUnsettledExpenseWithoutSettlementAmountsAndRealStatusOfRejectedRecord() throws Exception {
+        long pending = insertApplication(teamId, projectId, memberId, "PENDING_EXPENSE_CONFIRMATION", "100.00");
+        insertSnapshot(pending, offerId, "详情平台", "16 vCPU", "1.00");
+        insertApproval(pending, "APPROVE", "100.00", "op-pending-approve", RECORDED_AT);
+        long pendingExpense = insert("expense", Map.of(
+                "application_id", pending, "registrar_account_id", memberId, "currency", "CNY",
+                "actual_amount", new BigDecimal("75.00"), "status", "PENDING_EXPENSE_CONFIRMATION",
+                "recorded_at", RECORDED_AT));
+        insert("expense_item", Map.of("expense_id", pendingExpense, "name", "算力",
+                "amount", new BigDecimal("75.00")));
+        insert("expense_evidence", Map.of("expense_id", pendingExpense,
+                "evidence_url", "https://detail.example/pending-receipt", "recorded_at", RECORDED_AT));
+        insert("budget_transaction", Map.of("operation_no", "op-pending-approve", "team_id", teamId,
+                "project_id", projectId, "compute_application_id", pending, "budget_object", "TEAM",
+                "change_type", "OCCUPY", "amount_before", 0, "amount_after", 100, "recorded_at", RECORDED_AT));
+
+        JsonNode pendingDetail = data(get(detailPath(teamId, pending), ownerSession));
+        assertThat(pendingDetail.path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(pendingDetail.has("expenseStatusLabel")).isFalse();
+        JsonNode pendingExpenseNode = pendingDetail.path("expense");
+        assertThat(pendingExpenseNode.path("status").asText()).isEqualTo("PENDING_EXPENSE_CONFIRMATION");
+        assertThat(pendingExpenseNode.path("actualAmount").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(pendingExpenseNode.has("confirmedAmount")).isFalse();
+        assertThat(pendingExpenseNode.has("releasedAmount")).isFalse();
+        assertThat(pendingExpenseNode.path("evidences").get(0).path("evidenceUrl").asText())
+                .isEqualTo("https://detail.example/pending-receipt");
+        assertThat(pendingDetail.path("budgetTransactions")).hasSize(1);
+
+        long rejected = insertApplication(teamId, projectId, memberId, "REJECTED", null);
+        insertSnapshot(rejected, offerId, "详情平台", "16 vCPU", "1.00");
+        insertApproval(rejected, "REJECT", null, "op-rejected", RECORDED_AT);
+        JsonNode rejectedDetail = data(get(detailPath(teamId, rejected), ownerSession));
+        assertThat(rejectedDetail.path("status").asText()).isEqualTo("REJECTED");
+        assertThat(rejectedDetail.path("expenseStatusLabel").asText()).isEqualTo("尚无费用登记");
+        assertThat(rejectedDetail.has("expense")).isFalse();
+        assertThat(rejectedDetail.path("approvalRecords").get(0).path("action").asText()).isEqualTo("REJECT");
+        assertThat(rejectedDetail.path("budgetTransactions")).isEmpty();
+
+        JsonNode memberRejected = data(get(detailPath(teamId, rejected), memberSession));
+        assertThat(memberRejected.has("budgetTransactions")).isFalse();
     }
 
     private void assertError(HttpResponse<String> response, int status, String code) throws Exception {
@@ -270,17 +321,28 @@ class RentalHistoryDetailTest {
     }
 
     private long insertApplication(long team, long project, long applicant, String status, String approvedAmount) {
+        return insertApplication(team, project, applicant, status, approvedAmount, offerId);
+    }
+
+    private long insertApplication(long team, long project, long applicant, String status, String approvedAmount,
+                                   long offer) {
         return insert("compute_application", columns(
-                "team_id", team, "project_id", project, "offer_id", offerId,
+                "team_id", team, "project_id", project, "offer_id", offer,
                 "applicant_account_id", applicant, "handler_account_id", applicant,
-                "requested_amount", new BigDecimal("100.00"), "approved_amount", new BigDecimal(approvedAmount),
+                "requested_amount", new BigDecimal("100.00"),
+                "approved_amount", approvedAmount == null ? null : new BigDecimal(approvedAmount),
                 "currency", "CNY", "rental_duration_hours", new BigDecimal("100.00"),
                 "status", status, "recorded_at", RECORDED_AT));
     }
 
     private long insertSnapshot(long application, String platformName, String configuration, String unitPrice) {
+        return insertSnapshot(application, offerId, platformName, configuration, unitPrice);
+    }
+
+    private long insertSnapshot(long application, long offer, String platformName, String configuration,
+                                String unitPrice) {
         return insert("application_snapshot", columns(
-                "application_id", application, "offer_id", offerId, "platform_name", platformName,
+                "application_id", application, "offer_id", offer, "platform_name", platformName,
                 "gpu_model_name", "A100", "gpu_count", 1, "configuration", configuration,
                 "rental_duration_hours", new BigDecimal("100.00"), "currency", "CNY",
                 "billing_mode", "按卡时", "unit_price", new BigDecimal(unitPrice),
@@ -301,10 +363,11 @@ class RentalHistoryDetailTest {
 
     private long insertApproval(long application, String action, String approvedAmount, String operationNumber,
                                 Timestamp recordedAt) {
-        return insert("approval_record", Map.of(
+        return insert("approval_record", columns(
                 "application_id", application, "operation_no", operationNumber, "action", action,
                 "approver_account_id", ownerId, "owner_self_review", false,
-                "approved_amount", new BigDecimal(approvedAmount), "recorded_at", recordedAt));
+                "approved_amount", approvedAmount == null ? null : new BigDecimal(approvedAmount),
+                "recorded_at", recordedAt));
     }
 
     private long insertSettledExpense(long application, String actualAmount, String releasedAmount,

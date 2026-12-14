@@ -4,7 +4,6 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.ApplicationApprovalRecord;
 import com.computenexus.domain.ApplicationSnapshot;
-import com.computenexus.domain.BudgetTransaction;
 import com.computenexus.domain.ComputeApplication;
 import com.computenexus.domain.ComputeApplicationStatus;
 import com.computenexus.domain.Expense;
@@ -16,9 +15,9 @@ import com.computenexus.dto.ExpenseEvidenceView;
 import com.computenexus.dto.ExpenseItemView;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.dto.RentalHistoryDetail;
+import com.computenexus.dto.RentalHistoryExpenseView;
 import com.computenexus.dto.RentalHistoryListItem;
-import com.computenexus.dto.RentalRecordDetail;
-import com.computenexus.dto.RentalRecordExpenseView;
 import com.computenexus.mapper.ApplicationApprovalRecordRepository;
 import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.BudgetTransactionRepository;
@@ -90,12 +89,13 @@ public class RentalHistoryQueryService {
      * 快照取适用版本，报价与方案配置随后更新不改变已保存的快照。预算流水按当前账号是否负责人决定，
      * 普通成员只得到本人费用结果。
      *
-     * <p>编号不合法与记录不可见返回同一结果：详情行只声明 {@code RENTAL_RECORD_NOT_FOUND}，
-     * 编号格式不影响调用方能否据响应判断记录是否存在。
+     * <p>编号口径按两段分开：团队编号沿用列表入口的路径校验，非法取值返回
+     * {@code INVALID_INPUT}；申请编号按详情行只声明的 {@code RENTAL_RECORD_NOT_FOUND} 处理，
+     * 非法取值与记录不可见返回同一结果，编号格式不影响调用方能否据响应判断记录是否存在。
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public RentalRecordDetail detail(String teamIdRaw, String applicationIdRaw, HttpServletRequest request) {
-        long teamId = parseRecordId(teamIdRaw);
+    public RentalHistoryDetail detail(String teamIdRaw, String applicationIdRaw, HttpServletRequest request) {
+        long teamId = parsePositiveId(teamIdRaw, "团队编号");
         long applicationId = parseRecordId(applicationIdRaw);
         RentalHistoryAccessService.RecordAccess access = accessService.requireDetailRecord(teamId, applicationId, request);
         ComputeApplication application = access.application();
@@ -103,11 +103,13 @@ public class RentalHistoryQueryService {
         ApplicationSnapshot snapshot = snapshotRepository.findApplicableByApplicationId(applicationId).orElse(null);
         List<ApplicationApprovalRecord> approvals = approvalRecordRepository.findByApplicationId(applicationId);
         Expense expense = expenseRepository.findByApplicationId(applicationId).orElse(null);
-        List<BudgetTransaction> transactions = access.ownerScope()
-                ? budgetTransactionRepository.findByComputeApplicationId(teamId, applicationId)
-                : List.of();
+        // 负责人恒得到流水字段（没有流水时为空数组），普通成员得到 null，由 NON_NULL 省略该字段。
+        List<BudgetTransactionListItem> transactions = access.ownerScope()
+                ? budgetTransactionRepository.findByComputeApplicationId(teamId, applicationId).stream()
+                        .map(BudgetTransactionListItem::of).toList()
+                : null;
 
-        return new RentalRecordDetail(application.getId(), application.getTeamId(), application.getProjectId(),
+        return new RentalHistoryDetail(application.getId(), application.getTeamId(), application.getProjectId(),
                 application.getProjectName(), application.getApplicantAccountId(),
                 application.getApplicantUsername(), application.getHandlerAccountId(), application.getOfferId(),
                 application.getRequestedAmount(), application.getApprovedAmount(), application.getCurrency(),
@@ -115,7 +117,7 @@ public class RentalHistoryQueryService {
                 snapshot == null ? null : ApplicationSnapshotView.from(snapshot),
                 approvals.stream().map(ApplicationApprovalRecordView::from).toList(),
                 expense == null ? null : toExpenseView(expense),
-                transactions.stream().map(BudgetTransactionListItem::of).toList());
+                transactions);
     }
 
     /**
@@ -124,16 +126,15 @@ public class RentalHistoryQueryService {
      * <p>确认金额等于登记的实际费用，释放额度取结算时固化的列；两者不按当前批准额度重算，
      * 追加预算审批改变额度后重放仍得到结算当时的值。尚未结算时两列为空，响应省略。
      */
-    private RentalRecordExpenseView toExpenseView(Expense expense) {
+    private RentalHistoryExpenseView toExpenseView(Expense expense) {
         List<ExpenseItemView> items = expenseRepository.findItemsByExpenseId(expense.getId()).stream()
-                .map(item -> new ExpenseItemView(item.getId(), item.getName(), item.getAmount()))
+                .map(ExpenseItemView::of)
                 .toList();
         List<ExpenseEvidenceView> evidences = expenseRepository.findEvidencesByExpenseId(expense.getId()).stream()
-                .map(evidence -> new ExpenseEvidenceView(evidence.getId(), evidence.getEvidenceUrl(),
-                        evidence.getRecordedAt()))
+                .map(ExpenseEvidenceView::of)
                 .toList();
         boolean settled = expense.getStatus() == ExpenseStatus.SETTLED;
-        return new RentalRecordExpenseView(expense.getId(), expense.getApplicationId(),
+        return new RentalHistoryExpenseView(expense.getId(), expense.getApplicationId(),
                 expense.getRegistrarAccountId(), expense.getRegistrarUsername(), expense.getCurrency(),
                 expense.getActualAmount(), expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
                 settled ? expense.getActualAmount() : null,
@@ -164,31 +165,36 @@ public class RentalHistoryQueryService {
     }
 
     private long parsePositiveId(String raw, String field) {
-        try {
-            long id = Long.parseLong(raw.trim());
-            if (id > 0) {
-                return id;
-            }
-        } catch (NumberFormatException ignored) {
-            // 与非正数使用同一个业务错误。
+        Long id = positiveIdOrNull(raw);
+        if (id == null) {
+            throw new BizException(ErrorCode.INVALID_INPUT, field + "必须是正整数");
         }
-        throw new BizException(ErrorCode.INVALID_INPUT, field + "必须是正整数");
+        return id;
     }
 
     /**
-     * 解析详情路径中的编号：非法取值与记录不可见返回同一结果，避免用编号格式探测记录是否存在。
+     * 解析详情路径中的申请编号：非法取值与记录不可见返回同一结果，避免用编号格式探测记录是否存在。
      */
     private long parseRecordId(String raw) {
-        if (raw != null && !raw.isBlank()) {
-            try {
-                long id = Long.parseLong(raw.trim());
-                if (id > 0) {
-                    return id;
-                }
-            } catch (NumberFormatException ignored) {
-                // 与非正数一并按不可查看处理。
-            }
+        Long id = positiveIdOrNull(raw);
+        if (id == null) {
+            throw new BizException(ErrorCode.RENTAL_RECORD_NOT_FOUND, "团队租借记录不存在或不可查看");
         }
-        throw new BizException(ErrorCode.RENTAL_RECORD_NOT_FOUND, "团队租借记录不存在或不可查看");
+        return id;
+    }
+
+    /**
+     * 解析正整数编号：缺失、非数字与非正数都返回空，由调用方按各自入口的错误码拒绝。
+     */
+    private Long positiveIdOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            long id = Long.parseLong(raw.trim());
+            return id > 0 ? id : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

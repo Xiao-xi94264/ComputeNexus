@@ -3,8 +3,8 @@ package com.computenexus.controller;
 import com.computenexus.common.BizException;
 import com.computenexus.common.Result;
 import com.computenexus.dto.PageResponse;
+import com.computenexus.dto.RentalHistoryDetail;
 import com.computenexus.dto.RentalHistoryListItem;
-import com.computenexus.dto.RentalRecordDetail;
 import com.computenexus.service.RentalHistoryQueryService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
@@ -45,7 +45,7 @@ public class RentalHistoryController {
     }
 
     @GetMapping("/{applicationId}")
-    public Result<RentalRecordDetail> detail(
+    public Result<RentalHistoryDetail> detail(
             @PathVariable String teamId,
             @PathVariable String applicationId,
             HttpServletRequest request) {

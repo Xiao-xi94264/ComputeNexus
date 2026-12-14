@@ -4,8 +4,6 @@ import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Expense;
 import com.computenexus.domain.ExpenseCorrection;
-import com.computenexus.domain.ExpenseEvidence;
-import com.computenexus.domain.ExpenseItem;
 import com.computenexus.domain.ExpenseStatus;
 import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.ExpenseEvidenceView;
@@ -71,10 +69,10 @@ public class ExpenseQueryService {
      */
     public ExpenseDetail detailOf(Expense expense) {
         List<ExpenseItemView> items = expenseRepository.findItemsByExpenseId(expense.getId()).stream()
-                .map(this::toItemView)
+                .map(ExpenseItemView::of)
                 .toList();
         List<ExpenseEvidenceView> evidences = expenseRepository.findEvidencesByExpenseId(expense.getId()).stream()
-                .map(this::toEvidenceView)
+                .map(ExpenseEvidenceView::of)
                 .toList();
         boolean settled = expense.getStatus() == ExpenseStatus.SETTLED;
         BigDecimal originalAmount = settled ? expense.getActualAmount() : null;
@@ -87,14 +85,6 @@ public class ExpenseQueryService {
                 expense.getCurrency(), expense.getActualAmount(),
                 expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
                 expense.isSimulatedBusinessData(), items, evidences, originalAmount, currentAmount, corrections);
-    }
-
-    private ExpenseItemView toItemView(ExpenseItem item) {
-        return new ExpenseItemView(item.getId(), item.getName(), item.getAmount());
-    }
-
-    private ExpenseEvidenceView toEvidenceView(ExpenseEvidence evidence) {
-        return new ExpenseEvidenceView(evidence.getId(), evidence.getEvidenceUrl(), evidence.getRecordedAt());
     }
 
     /**

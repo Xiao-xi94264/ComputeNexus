@@ -15,11 +15,11 @@ import java.util.List;
  * 落库值，后续方案配置与报价更新不改变它（ADR 0018）。审批记录按记录时间与编号升序展开。
  *
  * <p>尚无费用登记时 {@code expense} 省略，由 {@code expenseStatusLabel} 给出「尚无费用登记」；
- * 已有登记时该标记省略。预算流水只对所属团队负责人返回，普通成员按规格第 4 节只得到本人费用结果，
- * 响应中不出现该字段。
+ * 已有登记时该标记省略。预算流水只对所属团队负责人返回：普通成员按规格第 4 节只得到本人费用结果，
+ * 该字段整体省略；负责人恒得到该字段，没有流水时为空数组，调用方据字段是否存在判断是否按负责人范围查看。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record RentalRecordDetail(
+public record RentalHistoryDetail(
         long applicationId,
         long teamId,
         long projectId,
@@ -36,8 +36,8 @@ public record RentalRecordDetail(
         Instant recordedAt,
         ApplicationSnapshotView snapshot,
         List<ApplicationApprovalRecordView> approvalRecords,
-        RentalRecordExpenseView expense,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<BudgetTransactionListItem> budgetTransactions) {
+        RentalHistoryExpenseView expense,
+        List<BudgetTransactionListItem> budgetTransactions) {
 
     @JsonProperty("expenseStatusLabel")
     public String expenseStatusLabel() {

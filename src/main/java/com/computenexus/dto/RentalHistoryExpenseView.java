@@ -17,7 +17,7 @@ import java.util.List;
  * 这里不提前返回空位字段。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record RentalRecordExpenseView(
+public record RentalHistoryExpenseView(
         long expenseId,
         long applicationId,
         long registrarAccountId,
