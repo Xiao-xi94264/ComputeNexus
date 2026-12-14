@@ -9,6 +9,7 @@ import com.computenexus.dto.RecommendationRequestDetail;
 import com.computenexus.dto.RecommendationRequestSubmission;
 import com.computenexus.service.CurrentAccountService;
 import com.computenexus.service.RecommendationAnswerService;
+import com.computenexus.service.RecommendationConstraintChangeService;
 import com.computenexus.service.RecommendationRequestQueryService;
 import com.computenexus.service.RecommendationRequestSubmissionService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,14 +43,18 @@ public class RecommendationRequestController {
 
     private final RecommendationAnswerService recommendationAnswerService;
 
+    private final RecommendationConstraintChangeService recommendationConstraintChangeService;
+
     public RecommendationRequestController(CurrentAccountService currentAccountService,
                                            RecommendationRequestSubmissionService recommendationRequestSubmissionService,
                                            RecommendationRequestQueryService recommendationRequestQueryService,
-                                           RecommendationAnswerService recommendationAnswerService) {
+                                           RecommendationAnswerService recommendationAnswerService,
+                                           RecommendationConstraintChangeService recommendationConstraintChangeService) {
         this.currentAccountService = currentAccountService;
         this.recommendationRequestSubmissionService = recommendationRequestSubmissionService;
         this.recommendationRequestQueryService = recommendationRequestQueryService;
         this.recommendationAnswerService = recommendationAnswerService;
+        this.recommendationConstraintChangeService = recommendationConstraintChangeService;
     }
 
     /**
@@ -97,6 +102,19 @@ public class RecommendationRequestController {
             // 与 4-1 的本人回查走同一读取路径：状态、追问与结果一次读回。
             return ResponseEntity.ok(Result.success(
                     recommendationRequestQueryService.getOwnRequest(Long.toString(id), account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    @PostMapping("/{requestId}/constraint-changes")
+    public ResponseEntity<Result<RecommendationRequestDetail>> changeConstraints(
+            @PathVariable("requestId") String requestId, @RequestBody(required = false) byte[] body,
+            HttpServletRequest httpRequest) {
+        try {
+            Account account = currentAccountService.requireCurrentAccount(httpRequest, ErrorCode.DEMAND_AUTH_REQUIRED);
+            return ResponseEntity.ok(Result.success(
+                    recommendationConstraintChangeService.confirm(requestId, body, account.getId())));
         } catch (BizException e) {
             return failure(e);
         }

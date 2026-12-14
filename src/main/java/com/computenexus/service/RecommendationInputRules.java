@@ -68,6 +68,6 @@ final class RecommendationInputRules {
      * 金额是否能完整保存到对应 {@code DECIMAL} 列：整数部分位数不超过列宽允许的位数。
      */
     private static boolean fits(BigDecimal value, int integerDigits) {
-        return value.precision() - value.scale() <= integerDigits;
+        return (long) value.precision() - value.scale() <= integerDigits;
     }
 }

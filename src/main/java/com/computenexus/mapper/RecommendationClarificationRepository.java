@@ -29,10 +29,10 @@ public class RecommendationClarificationRepository {
 
     private static final String INSERT = """
             INSERT INTO recommendation_clarification
-                (recommendation_request_id, question_kind, question_content, answer_content,
+                (recommendation_request_id, revision, question_kind, question_content, answer_content,
                  status, recorded_at, answered_at)
             VALUES
-                (:requestId, :questionKind, :questionContent, :answerContent,
+                (:requestId, :revision, :questionKind, :questionContent, :answerContent,
                  :status, :recordedAt, :answeredAt)
             """;
 
@@ -40,7 +40,7 @@ public class RecommendationClarificationRepository {
             SELECT id, recommendation_request_id, question_kind, question_content, answer_content,
                    status, recorded_at, answered_at
             FROM recommendation_clarification
-            WHERE recommendation_request_id = :requestId
+            WHERE recommendation_request_id = :requestId AND revision = :revision
             ORDER BY id
             """;
 
@@ -48,7 +48,7 @@ public class RecommendationClarificationRepository {
             SELECT id, recommendation_request_id, question_kind, question_content, answer_content,
                    status, recorded_at, answered_at
             FROM recommendation_clarification
-            WHERE id = :id AND recommendation_request_id = :requestId
+            WHERE id = :id AND recommendation_request_id = :requestId AND revision = :revision
             """;
 
     private static final String RECORD_ANSWER = """
@@ -66,9 +66,10 @@ public class RecommendationClarificationRepository {
     /**
      * 追加一条待回答的追问并返回自增编号。
      */
-    public long insert(RecommendationClarification clarification) {
+    public long insert(RecommendationClarification clarification, int revision) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("requestId", clarification.getRecommendationRequestId())
+                .addValue("revision", revision)
                 .addValue("questionKind", clarification.getQuestionKind().name())
                 .addValue("questionContent", clarification.getQuestionContent())
                 .addValue("answerContent", clarification.getAnswerContent())
@@ -83,18 +84,20 @@ public class RecommendationClarificationRepository {
     /**
      * 按选型需求读取追问，按编号升序。
      */
-    public List<RecommendationClarification> findByRequestId(long requestId) {
-        return jdbcTemplate.query(SELECT_BY_REQUEST, new MapSqlParameterSource("requestId", requestId),
-                this::mapClarification);
+    public List<RecommendationClarification> findByRequestIdAndRevision(long requestId, int revision) {
+        var params = new MapSqlParameterSource("requestId", requestId).addValue("revision", revision);
+        return jdbcTemplate.query(SELECT_BY_REQUEST, params, this::mapClarification);
     }
 
     /**
      * 按编号与所属选型需求读取一条追问；不属于该需求时与编号不存在一样返回空。
      */
-    public Optional<RecommendationClarification> findByIdAndRequestId(long id, long requestId) {
+    public Optional<RecommendationClarification> findByIdAndRequestIdAndRevision(
+            long id, long requestId, int revision) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", id)
-                .addValue("requestId", requestId);
+                .addValue("requestId", requestId)
+                .addValue("revision", revision);
         return jdbcTemplate.query(SELECT_BY_ID_AND_REQUEST, params, this::mapClarification)
                 .stream()
                 .findFirst();

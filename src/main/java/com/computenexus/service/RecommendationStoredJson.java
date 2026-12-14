@@ -3,6 +3,7 @@ package com.computenexus.service;
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -30,7 +31,7 @@ final class RecommendationStoredJson {
             return null;
         }
         try {
-            return objectMapper.readTree(raw);
+            return objectMapper.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(raw);
         } catch (JsonProcessingException e) {
             throw new BizException(ErrorCode.INTERNAL_ERROR,
                     "选型需求 " + requestId + " 的" + label + "无法解析");

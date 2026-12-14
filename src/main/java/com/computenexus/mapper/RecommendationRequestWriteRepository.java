@@ -15,8 +15,7 @@ import java.util.Objects;
  *
  * <p>与只读的 {@link RecommendationRequestRepository} 分开：读取入口只有「编号 + 所属账号」
  * 一条，不因本类新增写入而暴露按编号单独读取或全表读取的方法。
- * 写入分两种：追加一条新需求；按编号更新本人补充的输入与状态（不改写用户已明确的必须条件
- * 与排序偏好，也不改写记录时间）。
+ * 写入包含新建需求、保存补答或保存已确认的条件与筛选状态。
  */
 @Component
 public class RecommendationRequestWriteRepository {
@@ -33,7 +32,8 @@ public class RecommendationRequestWriteRepository {
     private static final String UPDATE_INPUT_AND_STATUS = """
             UPDATE recommendation_request
             SET rental_duration_hours = :rentalDurationHours, budget_amount = :budgetAmount,
-                currency = :currency, status = :status
+                currency = :currency, status = :status,
+                must_satisfy_conditions = :mustSatisfyConditions, revision = :revision
             WHERE id = :id
             """;
 
@@ -65,14 +65,15 @@ public class RecommendationRequestWriteRepository {
     /**
      * 按已保存的选型需求更新本人补充的输入与状态。
      *
-     * <p>只写租用时长、预算金额、币种与状态四列：必须满足的条件与排序偏好是用户此前明确的值，
-     * 接受追问回答时原样保留，不随本次更新改写（规格第 2 节：条件只能由本人确认后调整）。
+     * <p>调用方持有本人需求行锁，按本次确认或补答更新对应输入和状态。
      *
      * @return 实际写入的行数；0 表示该需求已不存在
      */
     public int updateInputAndStatus(RecommendationRequest request) {
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("id", request.getId())
+                .addValue("mustSatisfyConditions", request.getMustSatisfyConditions())
+                .addValue("revision", request.getRevision())
                 .addValue("rentalDurationHours", request.getRentalDurationHours())
                 .addValue("budgetAmount", request.getBudgetAmount())
                 .addValue("currency", request.getCurrency())

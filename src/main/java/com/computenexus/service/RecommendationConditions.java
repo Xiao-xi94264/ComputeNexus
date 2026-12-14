@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -32,6 +33,9 @@ import java.util.Map;
  * 必须条件而把结果当成已满足——那等同于自动放宽条件。
  */
 public final class RecommendationConditions {
+
+    /** 必须满足的条件以 JSON 保存到 V7 的 VARCHAR(2000) 列。 */
+    static final int MAX_JSON_LENGTH = 2000;
 
     private static final String NOT_OBJECT_MESSAGE = "必须满足的条件必须是 JSON 对象";
 
@@ -153,8 +157,10 @@ public final class RecommendationConditions {
     }
 
     static void addAmountGap(ArrayNode gaps, String field, BigDecimal limit, BigDecimal total) {
+        // 差额用于解释，使用有限精度避免展开极小金额中的指数。筛选仍比较原值。
         gaps.addObject().put("field", field).put("reason", "OVER_LIMIT")
-                .put("expected", limit).put("actual", total).put("difference", total.subtract(limit));
+                .put("expected", limit).put("actual", total)
+                .put("difference", total.subtract(limit, MathContext.DECIMAL128));
     }
 
     private static void addUnverifiable(ArrayNode gaps, String field) {

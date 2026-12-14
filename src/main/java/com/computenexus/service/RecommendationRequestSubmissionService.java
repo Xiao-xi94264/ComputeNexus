@@ -36,9 +36,6 @@ public class RecommendationRequestSubmissionService {
     /** 需求内容列宽与入参上限（V7 的 {@code content VARCHAR(2000)}）。 */
     static final int MAX_CONTENT_LENGTH = 2000;
 
-    /** 必须满足的条件列宽与入参上限（V7 的 {@code must_satisfy_conditions VARCHAR(2000)}）。 */
-    static final int MAX_CONDITIONS_LENGTH = 2000;
-
     /** 排序偏好列宽与入参上限（V7 的 {@code sort_preferences VARCHAR(1000)}）。 */
     static final int MAX_SORT_PREFERENCES_LENGTH = 1000;
 
@@ -80,7 +77,7 @@ public class RecommendationRequestSubmissionService {
         RecommendationSortPreferences preferences =
                 RecommendationSortPreferences.parse(submission.getSortPreferences());
         String conditionsJson = jsonWithin(submission.getMustSatisfyConditions(),
-                MAX_CONDITIONS_LENGTH, "必须满足的条件");
+                RecommendationConditions.MAX_JSON_LENGTH, "必须满足的条件");
         String preferencesJson = jsonWithin(submission.getSortPreferences(),
                 MAX_SORT_PREFERENCES_LENGTH, "排序偏好");
         ValidatedInput input = validateBudget(submission);
@@ -113,7 +110,7 @@ public class RecommendationRequestSubmissionService {
         request.setId(requestId);
         for (RecommendationResult result : results) {
             result.setRecommendationRequestId(requestId);
-            recommendationResultRepository.insert(result);
+            recommendationResultRepository.insert(result, request.getRevision());
         }
         if (!missingInputs.isEmpty()) {
             // 待补充：缺失的关键信息在同一次请求里保存为追问，本人回答后重新判断。

@@ -117,6 +117,9 @@ public class RecommendationScreeningService {
                                              RecommendationResultStatus status, Instant recordedAt) {
         RecommendationResult result = new RecommendationResult();
         result.setOfferId(offer.getId());
+        result.setGpuModelName(offer.getGpuModelName());
+        result.setGpuCount(offer.getGpuCount());
+        result.setConfiguration(offer.getConfiguration());
         result.setQuoteId(offer.getLatestQuote().getId());
         result.setEstimatedTotalCost(cost.estimatedTotalCost());
         result.setCurrency(cost.currency());

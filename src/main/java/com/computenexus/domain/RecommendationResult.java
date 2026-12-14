@@ -10,8 +10,8 @@ import java.time.Instant;
  * 排序依据自 03 票起随行写入（逐项偏好的匹配结果与稳定顺序）；未满足的条件、待确认项
  * 与假设仍不写入，留给 05 票的解释与备选展示。
  *
- * <p>{@code gpuModelName}、{@code gpuCount}、{@code configuration}、{@code entryStatus} 与
- * {@code rentalEntryUrl} 是读取时联查方案得到的展示字段，不落本表；写入时忽略。
+ * <p>{@code gpuModelName}、{@code gpuCount} 与 {@code configuration} 保留筛选时的配置。
+ * {@code entryStatus} 与 {@code rentalEntryUrl} 读取当前方案的入口信息。
  */
 public class RecommendationResult {
 
@@ -48,13 +48,13 @@ public class RecommendationResult {
 
     private Instant recordedAt;
 
-    /** 展示字段：GPU 型号名称，读取时联查，不落本表。 */
+    /** 筛选时的 GPU 型号名称。 */
     private String gpuModelName;
 
-    /** 展示字段：卡数，读取时联查，不落本表。 */
+    /** 筛选时的卡数。 */
     private int gpuCount;
 
-    /** 展示字段：配套配置原文，读取时联查，不落本表。 */
+    /** 筛选时的配套配置原文。 */
     private String configuration;
 
     /** 展示字段：读取时的入口状态，可能已与筛选时不同。 */

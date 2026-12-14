@@ -28,5 +28,6 @@ public record RecommendationRequestDetail(long requestId,
                                           List<RecommendationClarificationView> clarifications,
                                           List<RecommendationResultView> recommendationResults,
                                           List<RecommendationResultView> alternatives,
-                                          JsonNode noMatchReasons) {
+                                          JsonNode noMatchReasons,
+                                          List<RecommendationConstraintChangeView> constraintChangeHistory) {
 }
