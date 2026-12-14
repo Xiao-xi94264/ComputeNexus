@@ -533,8 +533,8 @@ class ExpenseConfirmationTest {
 
         var workers = Executors.newFixedThreadPool(2);
         try {
-            Future<HttpResponse<String>> first;
-            Future<HttpResponse<String>> retry;
+            Future<HttpResponse<String>> requestA;
+            Future<HttpResponse<String>> requestB;
             try (var connection = jdbcTemplate.getDataSource().getConnection()) {
                 connection.setAutoCommit(false);
                 try (var statement = connection.prepareStatement(
@@ -543,18 +543,18 @@ class ExpenseConfirmationTest {
                     statement.executeQuery().close();
                 }
                 // 两个请求都进入结算并等待团队预算锁，再让它们依次继续。
-                first = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
-                retry = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
+                requestA = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
+                requestB = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
                 awaitBlockedRequests(2);
                 connection.commit();
             }
 
-            HttpResponse<String> firstResponse = first.get(5, TimeUnit.SECONDS);
-            HttpResponse<String> retryResponse = retry.get(5, TimeUnit.SECONDS);
-            assertThat(firstResponse.statusCode()).as("首次请求实得 %s", firstResponse.body()).isEqualTo(200);
-            assertThat(retryResponse.statusCode()).as("并发重试实得 %s", retryResponse.body()).isEqualTo(200);
-            JsonNode settlement = dataOf(firstResponse);
-            assertThat(dataOf(retryResponse)).isEqualTo(settlement);
+            HttpResponse<String> responseA = requestA.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> responseB = requestB.get(5, TimeUnit.SECONDS);
+            assertThat(responseA.statusCode()).as("并发请求 A 实得 %s", responseA.body()).isEqualTo(200);
+            assertThat(responseB.statusCode()).as("并发请求 B 实得 %s", responseB.body()).isEqualTo(200);
+            JsonNode settlement = dataOf(responseA);
+            assertThat(dataOf(responseB)).isEqualTo(settlement);
             assertThat(settlement.required("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
             assertThat(settlement.required("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
             assertThat(settlement.required("budgetTransactions")).hasSize(2);
