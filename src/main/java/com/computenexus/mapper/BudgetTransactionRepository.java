@@ -26,7 +26,7 @@ import java.util.List;
 public class BudgetTransactionRepository {
 
     private static final String SELECT_COLUMNS = """
-            SELECT id, operation_no, team_id, project_id, compute_application_id, expense_id,
+            SELECT id, operation_no, team_id, project_id, compute_application_id, expense_id, expense_correction_id,
                    budget_object, change_type, amount_before, amount_after, recorded_at
             FROM budget_transaction
             """;
@@ -46,10 +46,10 @@ public class BudgetTransactionRepository {
         GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update("""
                 INSERT INTO budget_transaction
-                    (operation_no, team_id, project_id, compute_application_id, expense_id, budget_object,
+                    (operation_no, team_id, project_id, compute_application_id, expense_id, expense_correction_id, budget_object,
                      change_type, amount_before, amount_after, recorded_at)
                 VALUES
-                    (:operationNo, :teamId, :projectId, :computeApplicationId, :expenseId, :budgetObject,
+                    (:operationNo, :teamId, :projectId, :computeApplicationId, :expenseId, :expenseCorrectionId, :budgetObject,
                      :changeType, :amountBefore, :amountAfter, :recordedAt)
                 """, new MapSqlParameterSource()
                 .addValue("operationNo", transaction.getOperationNumber())
@@ -57,6 +57,7 @@ public class BudgetTransactionRepository {
                 .addValue("projectId", transaction.getProjectId())
                 .addValue("computeApplicationId", transaction.getComputeApplicationId())
                 .addValue("expenseId", transaction.getExpenseId())
+                .addValue("expenseCorrectionId", transaction.getExpenseCorrectionId())
                 .addValue("budgetObject", transaction.getBudgetObject() == null
                         ? null : transaction.getBudgetObject().name())
                 .addValue("changeType", transaction.getChangeType() == null
@@ -136,6 +137,8 @@ public class BudgetTransactionRepository {
         transaction.setComputeApplicationId(rs.wasNull() ? null : computeApplicationId);
         long expenseId = rs.getLong("expense_id");
         transaction.setExpenseId(rs.wasNull() ? null : expenseId);
+        long expenseCorrectionId = rs.getLong("expense_correction_id");
+        transaction.setExpenseCorrectionId(rs.wasNull() ? null : expenseCorrectionId);
         transaction.setBudgetObject(BudgetObject.valueOf(rs.getString("budget_object")));
         transaction.setChangeType(BudgetChangeType.valueOf(rs.getString("change_type")));
         transaction.setAmountBefore(rs.getBigDecimal("amount_before"));

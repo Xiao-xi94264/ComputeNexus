@@ -202,9 +202,9 @@ public class ExpenseSettlementService {
             if (budgetOccupationRepository.decreaseTeamOccupied(teamBudget.getId(), remainingOccupation) == 0
                     || budgetOccupationRepository.decreaseProjectOccupied(projectBudget.getId(),
                     remainingOccupation) == 0
-                    || budgetOccupationRepository.increaseTeamConfirmedExpense(teamBudget.getId(),
+                    || budgetOccupationRepository.addToTeamConfirmedExpense(teamBudget.getId(),
                     confirmedAmount) == 0
-                    || budgetOccupationRepository.increaseProjectConfirmedExpense(projectBudget.getId(),
+                    || budgetOccupationRepository.addToProjectConfirmedExpense(projectBudget.getId(),
                     confirmedAmount) == 0) {
                 throw new BizException(ErrorCode.INTERNAL_ERROR, SETTLEMENT_WRITE_FAILED_MESSAGE);
             }

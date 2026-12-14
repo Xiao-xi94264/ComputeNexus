@@ -6,9 +6,12 @@ import com.computenexus.common.Result;
 import com.computenexus.domain.Account;
 import com.computenexus.dto.ExpenseConfirmationRequest;
 import com.computenexus.dto.ExpenseConfirmationResponse;
+import com.computenexus.dto.ExpenseCorrectionRequest;
+import com.computenexus.dto.ExpenseCorrectionResponse;
 import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.ExpenseSubmissionRequest;
 import com.computenexus.service.CurrentAccountService;
+import com.computenexus.service.ExpenseCorrectionService;
 import com.computenexus.service.ExpenseQueryService;
 import com.computenexus.service.ExpenseSettlementService;
 import com.computenexus.service.ExpenseSubmissionService;
@@ -45,14 +48,18 @@ public class ExpenseController {
 
     private final ExpenseSettlementService expenseSettlementService;
 
+    private final ExpenseCorrectionService expenseCorrectionService;
+
     public ExpenseController(CurrentAccountService currentAccountService,
                              ExpenseQueryService expenseQueryService,
                              ExpenseSubmissionService expenseSubmissionService,
-                             ExpenseSettlementService expenseSettlementService) {
+                             ExpenseSettlementService expenseSettlementService,
+                             ExpenseCorrectionService expenseCorrectionService) {
         this.currentAccountService = currentAccountService;
         this.expenseQueryService = expenseQueryService;
         this.expenseSubmissionService = expenseSubmissionService;
         this.expenseSettlementService = expenseSettlementService;
+        this.expenseCorrectionService = expenseCorrectionService;
     }
 
     /**
@@ -106,6 +113,23 @@ public class ExpenseController {
                     ErrorCode.EXPENSE_AUTH_REQUIRED);
             return ResponseEntity.ok(Result.success(
                     expenseSettlementService.confirm(expenseId, request, account.getId())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    @PostMapping("/expenses/{expenseId}/corrections")
+    public ResponseEntity<Result<ExpenseCorrectionResponse>> correctExpense(
+            @PathVariable("expenseId") String expenseId,
+            @RequestBody ExpenseCorrectionRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            Account account = currentAccountService.requireCurrentAccount(httpRequest,
+                    ErrorCode.EXPENSE_AUTH_REQUIRED);
+            ExpenseCorrectionService.CorrectionResult result = expenseCorrectionService
+                    .correct(expenseId, request, account.getId());
+            HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+            return ResponseEntity.status(status).body(Result.success(result.response()));
         } catch (BizException e) {
             return failure(e);
         }

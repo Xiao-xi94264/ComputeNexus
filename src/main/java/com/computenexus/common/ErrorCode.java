@@ -271,6 +271,10 @@ public enum ErrorCode {
      */
     EXPENSE_INVALID_TRANSITION("INVALID_TRANSITION", 409),
 
+    EXPENSE_CORRECTION_INVALID_INPUT("INVALID_INPUT", 422),
+
+    OPERATION_CONFLICT("OPERATION_CONFLICT", 409),
+
     /**
      * 费用登记：确认时的凭证不满足最低要求（规格第 4 节对确认接口声明 422 INVALID_EVIDENCE）。
      *
