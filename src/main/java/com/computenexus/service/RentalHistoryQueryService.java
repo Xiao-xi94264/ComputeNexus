@@ -23,6 +23,7 @@ import com.computenexus.mapper.ApplicationSnapshotRepository;
 import com.computenexus.mapper.BudgetTransactionRepository;
 import com.computenexus.mapper.ComputeApplicationRepository;
 import com.computenexus.mapper.ExpenseRepository;
+import com.computenexus.mapper.TeamRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -41,6 +42,7 @@ public class RentalHistoryQueryService {
     private final ApplicationSnapshotRepository snapshotRepository;
     private final ApplicationApprovalRecordRepository approvalRecordRepository;
     private final BudgetTransactionRepository budgetTransactionRepository;
+    private final TeamRepository teamRepository;
 
     public RentalHistoryQueryService(RentalHistoryAccessService accessService,
                                      ComputeApplicationRepository applicationRepository,
@@ -48,7 +50,8 @@ public class RentalHistoryQueryService {
                                      ExpenseQueryService expenseQueryService,
                                      ApplicationSnapshotRepository snapshotRepository,
                                      ApplicationApprovalRecordRepository approvalRecordRepository,
-                                     BudgetTransactionRepository budgetTransactionRepository) {
+                                     BudgetTransactionRepository budgetTransactionRepository,
+                                     TeamRepository teamRepository) {
         this.accessService = accessService;
         this.applicationRepository = applicationRepository;
         this.expenseRepository = expenseRepository;
@@ -56,6 +59,7 @@ public class RentalHistoryQueryService {
         this.snapshotRepository = snapshotRepository;
         this.approvalRecordRepository = approvalRecordRepository;
         this.budgetTransactionRepository = budgetTransactionRepository;
+        this.teamRepository = teamRepository;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -78,8 +82,10 @@ public class RentalHistoryQueryService {
                 teamId, projectFilter, statusFilter, applicantFilter, pagination.pageSize(), pagination.offset());
         Map<Long, ExpenseStatus> expenseStatuses = expenseRepository.findStatusesByApplicationIds(
                 applications.stream().map(ComputeApplication::getId).toList());
+        boolean simulatedBusinessData = simulatedBusinessData(teamId);
         List<RentalHistoryListItem> items = applications.stream()
-                .map(application -> toListItem(application, expenseStatuses.get(application.getId())))
+                .map(application -> toListItem(application, expenseStatuses.get(application.getId()),
+                        simulatedBusinessData))
                 .toList();
         return new PageResponse<>(items, pagination.page(), pagination.pageSize(), totalItems,
                 pagination.totalPages(totalItems));
@@ -117,6 +123,7 @@ public class RentalHistoryQueryService {
                 application.getApplicantUsername(), application.getHandlerAccountId(), application.getOfferId(),
                 application.getRequestedAmount(), application.getApprovedAmount(), application.getCurrency(),
                 application.getRentalDurationHours(), application.getStatus(), application.getRecordedAt(),
+                simulatedBusinessData(teamId),
                 snapshot == null ? null : ApplicationSnapshotView.from(snapshot),
                 approvals.stream().map(ApplicationApprovalRecordView::from).toList(),
                 expense == null ? null : toExpenseView(expense),
@@ -149,11 +156,22 @@ public class RentalHistoryQueryService {
                 corrections);
     }
 
-    private RentalHistoryListItem toListItem(ComputeApplication application, ExpenseStatus expenseStatus) {
+    private RentalHistoryListItem toListItem(ComputeApplication application, ExpenseStatus expenseStatus,
+                                             boolean simulatedBusinessData) {
         return new RentalHistoryListItem(application.getId(), application.getTeamId(), application.getProjectId(),
                 application.getProjectName(), application.getApplicantAccountId(), application.getApplicantUsername(),
                 application.getStatus(), application.getRequestedAmount(), application.getApprovedAmount(),
-                application.getCurrency(), application.getRecordedAt(), expenseStatus);
+                application.getCurrency(), application.getRecordedAt(), simulatedBusinessData, expenseStatus);
+    }
+
+    /**
+     * 读取团队的模拟业务数据标记：列表与详情都取所属团队的同一列，与费用登记经团队关联得到的标记同源。
+     *
+     * <p>{@code compute_application.team_id} 非空且外键指向 {@code team}，能读出申请就必然有对应团队，
+     * 因此空值分支不可达；保留为不标注而不是伪造成普通数据，读取接口也不因数据异常改为失败响应。
+     */
+    private boolean simulatedBusinessData(long teamId) {
+        return teamRepository.findSimulatedBusinessDataById(teamId).orElse(false);
     }
 
     private Long parseOptionalId(String raw, String field) {

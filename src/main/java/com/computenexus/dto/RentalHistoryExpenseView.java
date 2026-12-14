@@ -15,7 +15,7 @@ import java.util.List;
  * 更正不重写原结算的操作编号与释放额度，详情仍可按原记录重放。凭证对负责人与本人开放（规格第 4 节详情行）。
  *
  * <p>更正记录随本人费用结果返回，普通成员与负责人得到同一份（规格第 2 节「已结算」行、ADR 0023）；
- * 负责人专有的预算流水仍在详情顶层按查看范围裁剪。模拟业务数据标记随演示标记票接入，此处不提前返回空位字段。
+ * 负责人专有的预算流水仍在详情顶层按查看范围裁剪。模拟业务数据由 {@link RentalHistoryDetail} 的顶层字段统一标注。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record RentalHistoryExpenseView(

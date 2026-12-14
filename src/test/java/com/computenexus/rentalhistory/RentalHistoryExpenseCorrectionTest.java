@@ -19,6 +19,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -52,6 +53,7 @@ class RentalHistoryExpenseCorrectionTest {
     /** 更正后金额：减额 15.00。 */
     private static final String CORRECTED_AMOUNT = "60.00";
 
+    private static final String QUOTE_SOURCE_URL = "https://correction.example/a100";
     private static final String CORRECTION_REASON = "第三方账单减免 15.00";
 
     @LocalServerPort
@@ -80,7 +82,8 @@ class RentalHistoryExpenseCorrectionTest {
         ownerSession = accounts.login("correction-owner");
         memberSession = accounts.login("correction-member");
         accounts.login("correction-outsider");
-        teamId = insert("team", Map.of("name", "更正团队", "owner_account_id", ownerId));
+        teamId = insert("team", Map.of("name", "更正团队", "owner_account_id", ownerId,
+                "simulated_business_data", true));
         projectId = insert("project", Map.of("name", "更正项目", "team_id", teamId));
         addMember(teamId, "correction-member", ownerSession);
         addMember(teamId, "correction-outsider", ownerSession);
@@ -98,7 +101,7 @@ class RentalHistoryExpenseCorrectionTest {
         long gpuModelId = insert("gpu_model", Map.of("name", "A100", "parameters", "80 GB",
                 "source_url", "https://gpu.example/correction-a100"));
         offerId = insert("offer", Map.of("platform_id", platformId, "gpu_model_id", gpuModelId,
-                "gpu_count", 1, "configuration", "16 vCPU", "source_url", "https://correction.example/a100",
+                "gpu_count", 1, "configuration", "16 vCPU", "source_url", QUOTE_SOURCE_URL,
                 "rental_entry_url", "https://correction.example/a100/rent", "entry_status", "CONFIRMED_AVAILABLE"));
     }
 
@@ -112,7 +115,7 @@ class RentalHistoryExpenseCorrectionTest {
     }
 
     @Test
-    void readsOriginalAmountDifferenceCurrentAmountAndReasonInOneDetailQuery() throws Exception {
+    void readsCorrectionAndDemoQuoteSnapshotInOneDetailQuery() throws Exception {
         long application = insertSettledApplication("op-corr-approve");
         long expense = insertSettledExpense(application, "op-corr-settle");
         insertOccupation(application, "op-corr-approve");
@@ -124,7 +127,12 @@ class RentalHistoryExpenseCorrectionTest {
 
         HttpResponse<String> ownerResponse = get(detailPath(teamId, application), ownerSession);
         assertThat(ownerResponse.statusCode()).isEqualTo(200);
-        JsonNode expenseNode = data(ownerResponse).path("expense");
+        JsonNode detail = data(ownerResponse);
+        assertThat(detail.path("simulatedBusinessData").booleanValue()).isTrue();
+        JsonNode snapshot = detail.path("snapshot");
+        assertThat(snapshot.path("sourceUrl").asText()).isEqualTo(QUOTE_SOURCE_URL);
+        assertThat(Instant.parse(snapshot.path("verifiedAt").asText())).isEqualTo(RECORDED_AT.toInstant());
+        JsonNode expenseNode = detail.path("expense");
 
         // 原确认金额、当前金额与更正差额同一次查询返回；原结算的释放额度与操作编号保持原样。
         assertThat(expenseNode.path("confirmedAmount").decimalValue()).isEqualByComparingTo(CONFIRMED_AMOUNT);
@@ -142,11 +150,11 @@ class RentalHistoryExpenseCorrectionTest {
         assertThat(corrections.get(0).path("operationNumber").asText()).isEqualTo("op-corr-down");
         assertThat(corrections.get(0).path("recordedAt").asText()).isNotBlank();
 
-        assertThat(data(ownerResponse).path("budgetTransactions")).isNotEmpty();
+        assertThat(detail.path("budgetTransactions")).isNotEmpty();
 
         // 更正流水与更正记录同编号关联：团队与项目两条 CORRECTION 都按 75.00 → 60.00 记账。
         List<JsonNode> correctionRows = new java.util.ArrayList<>();
-        data(ownerResponse).path("budgetTransactions").forEach(row -> {
+        detail.path("budgetTransactions").forEach(row -> {
             if (row.path("changeType").asText().equals("CORRECTION")) {
                 correctionRows.add(row);
             }
@@ -283,7 +291,7 @@ class RentalHistoryExpenseCorrectionTest {
                 "rental_duration_hours", new BigDecimal("100.00"), "currency", "CNY",
                 "billing_mode", "按卡时", "unit_price", new BigDecimal("1.00"),
                 "fixed_fee", new BigDecimal("0.00"), "billing_quantity", new BigDecimal("100.0000"),
-                "mandatory_fee", new BigDecimal("0.00"), "source_url", "https://correction.example/a100",
+                "mandatory_fee", new BigDecimal("0.00"), "source_url", QUOTE_SOURCE_URL,
                 "verified_at", RECORDED_AT, "requested_amount", new BigDecimal("100.00"), "revision", 1,
                 "estimated_total_cost", new BigDecimal("100.00"), "recorded_at", RECORDED_AT));
         insert("approval_record", columns(
