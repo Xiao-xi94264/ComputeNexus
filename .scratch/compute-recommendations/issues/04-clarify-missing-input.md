@@ -26,3 +26,5 @@ Blocked by: foundation/06, compute-recommendations/02
 ## 验收证据
 
 原工作树从干净构建运行 ClarifyMissingInputTest、HardConditionMatchTest、RecommendationRequestAccessTest，19 项通过。
+
+并发验收通过真实 HTTP 同时回答时长和预算。原实现丢失其中一项，导致需求卡在待补充。更改为先锁定本人需求行再读取并补足输入，两项都保存且只生成一组推荐。追问与排序回归共 13 项通过。
