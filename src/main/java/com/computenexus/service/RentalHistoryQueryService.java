@@ -11,11 +11,11 @@ import com.computenexus.domain.ExpenseStatus;
 import com.computenexus.dto.ApplicationApprovalRecordView;
 import com.computenexus.dto.ApplicationSnapshotView;
 import com.computenexus.dto.BudgetTransactionListItem;
-import com.computenexus.dto.ExpenseEvidenceView;
-import com.computenexus.dto.ExpenseItemView;
+import com.computenexus.dto.ExpenseDetail;
 import com.computenexus.dto.PageQuery;
 import com.computenexus.dto.PageResponse;
 import com.computenexus.dto.RentalHistoryDetail;
+import com.computenexus.dto.RentalHistoryExpenseCorrectionView;
 import com.computenexus.dto.RentalHistoryExpenseView;
 import com.computenexus.dto.RentalHistoryListItem;
 import com.computenexus.mapper.ApplicationApprovalRecordRepository;
@@ -37,6 +37,7 @@ public class RentalHistoryQueryService {
     private final RentalHistoryAccessService accessService;
     private final ComputeApplicationRepository applicationRepository;
     private final ExpenseRepository expenseRepository;
+    private final ExpenseQueryService expenseQueryService;
     private final ApplicationSnapshotRepository snapshotRepository;
     private final ApplicationApprovalRecordRepository approvalRecordRepository;
     private final BudgetTransactionRepository budgetTransactionRepository;
@@ -44,12 +45,14 @@ public class RentalHistoryQueryService {
     public RentalHistoryQueryService(RentalHistoryAccessService accessService,
                                      ComputeApplicationRepository applicationRepository,
                                      ExpenseRepository expenseRepository,
+                                     ExpenseQueryService expenseQueryService,
                                      ApplicationSnapshotRepository snapshotRepository,
                                      ApplicationApprovalRecordRepository approvalRecordRepository,
                                      BudgetTransactionRepository budgetTransactionRepository) {
         this.accessService = accessService;
         this.applicationRepository = applicationRepository;
         this.expenseRepository = expenseRepository;
+        this.expenseQueryService = expenseQueryService;
         this.snapshotRepository = snapshotRepository;
         this.approvalRecordRepository = approvalRecordRepository;
         this.budgetTransactionRepository = budgetTransactionRepository;
@@ -121,25 +124,29 @@ public class RentalHistoryQueryService {
     }
 
     /**
-     * 组装费用结算结果：明细与凭证按登记顺序返回，确认金额与释放额度只取已保存的结算值。
+     * 组装费用结算结果：登记、明细、凭证与 8-7 的结算金额和更正记录同源。
      *
-     * <p>确认金额等于登记的实际费用，释放额度取结算时固化的列；两者不按当前批准额度重算，
-     * 追加预算审批改变额度后重放仍得到结算当时的值。尚未结算时两列为空，响应省略。
+     * <p>确认金额、当前金额与更正记录直接取 {@link ExpenseQueryService#detailOf}：确认金额等于登记的
+     * 实际费用，当前金额等于确认金额加各笔有效差额，尚未结算时两者都为空、响应省略。释放额度与操作编号
+     * 取结算时固化的列，更正不重写它们，因此详情仍可按原结算记录重放（ADR 0022–0023）。
+     *
+     * <p>更正记录对负责人与本人是同一份（规格第 2 节「已结算」行）；负责人专有的预算流水不在本视图内，
+     * 仍由详情顶层按查看范围裁剪。
      */
     private RentalHistoryExpenseView toExpenseView(Expense expense) {
-        List<ExpenseItemView> items = expenseRepository.findItemsByExpenseId(expense.getId()).stream()
-                .map(ExpenseItemView::of)
-                .toList();
-        List<ExpenseEvidenceView> evidences = expenseRepository.findEvidencesByExpenseId(expense.getId()).stream()
-                .map(ExpenseEvidenceView::of)
-                .toList();
+        ExpenseDetail expenseDetail = expenseQueryService.detailOf(expense);
         boolean settled = expense.getStatus() == ExpenseStatus.SETTLED;
+        List<RentalHistoryExpenseCorrectionView> corrections = expenseDetail.corrections() == null
+                ? null
+                : expenseDetail.corrections().stream().map(RentalHistoryExpenseCorrectionView::of).toList();
         return new RentalHistoryExpenseView(expense.getId(), expense.getApplicationId(),
                 expense.getRegistrarAccountId(), expense.getRegistrarUsername(), expense.getCurrency(),
                 expense.getActualAmount(), expense.getStatus(), expense.getReturnReason(), expense.getRecordedAt(),
-                settled ? expense.getActualAmount() : null,
+                expenseDetail.originalConfirmedAmount(), expenseDetail.currentAmount(),
                 settled ? expense.getReleasedAmount() : null,
-                expense.getOperationNumber(), expense.getConfirmedAt(), items, evidences);
+                expense.getOperationNumber(), expense.getConfirmedAt(), expenseDetail.items(),
+                expenseDetail.evidences(),
+                corrections);
     }
 
     private RentalHistoryListItem toListItem(ComputeApplication application, ExpenseStatus expenseStatus) {
