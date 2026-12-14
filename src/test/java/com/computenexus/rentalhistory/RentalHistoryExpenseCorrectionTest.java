@@ -4,6 +4,7 @@ import com.computenexus.support.AccountSessionFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +102,15 @@ class RentalHistoryExpenseCorrectionTest {
                 "rental_entry_url", "https://correction.example/a100/rent", "entry_status", "CONFIRMED_AVAILABLE"));
     }
 
+    /** 每个用例都从「已结算 75.00、占用已释放」的两级预算出发，避免用例间互相抬高已确认支出。 */
+    @BeforeEach
+    void resetConfirmedExpense() {
+        jdbcTemplate.update("UPDATE team_budget SET confirmed_expense = ? WHERE team_id = ?",
+                new BigDecimal(CONFIRMED_AMOUNT), teamId);
+        jdbcTemplate.update("UPDATE project_budget SET confirmed_expense = ? WHERE project_id = ?",
+                new BigDecimal(CONFIRMED_AMOUNT), projectId);
+    }
+
     @Test
     void readsOriginalAmountDifferenceCurrentAmountAndReasonInOneDetailQuery() throws Exception {
         long application = insertSettledApplication("op-corr-approve");
@@ -134,6 +144,22 @@ class RentalHistoryExpenseCorrectionTest {
 
         assertThat(data(ownerResponse).path("budgetTransactions")).isNotEmpty();
 
+        // 更正流水与更正记录同编号关联：团队与项目两条 CORRECTION 都按 75.00 → 60.00 记账。
+        List<JsonNode> correctionRows = new java.util.ArrayList<>();
+        data(ownerResponse).path("budgetTransactions").forEach(row -> {
+            if (row.path("changeType").asText().equals("CORRECTION")) {
+                correctionRows.add(row);
+            }
+        });
+        assertThat(correctionRows).hasSize(2);
+        for (JsonNode row : correctionRows) {
+            assertThat(row.path("operationNumber").asText()).isEqualTo("op-corr-down");
+            assertThat(row.path("expenseCorrectionId").asLong())
+                    .isEqualTo(corrections.get(0).path("correctionId").asLong());
+            assertThat(row.path("amountBefore").decimalValue()).isEqualByComparingTo(CONFIRMED_AMOUNT);
+            assertThat(row.path("amountAfter").decimalValue()).isEqualByComparingTo(CORRECTED_AMOUNT);
+        }
+
         // 普通成员查本人记录：本人费用结果含更正记录，仍不返回负责人专有的预算流水。
         HttpResponse<String> memberResponse = get(detailPath(teamId, application), memberSession);
         assertThat(memberResponse.statusCode()).isEqualTo(200);
@@ -143,6 +169,43 @@ class RentalHistoryExpenseCorrectionTest {
         assertThat(memberExpense.path("corrections")).hasSize(1);
         assertThat(memberExpense.path("corrections").get(0).path("reason").asText()).isEqualTo(CORRECTION_REASON);
         assertThat(data(memberResponse).has("budgetTransactions")).isFalse();
+    }
+
+    @Test
+    void listsEachCorrectionWithItsOwnDifferenceAndReasonInWrittenOrder() throws Exception {
+        long application = insertSettledApplication("op-chain-approve");
+        long expense = insertSettledExpense(application, "op-chain-settle");
+
+        assertThat(correct(expense, "op-chain-down", CORRECTED_AMOUNT, "第三方账单减免").statusCode())
+                .isEqualTo(201);
+        HttpResponse<String> increase = correct(expense, "op-chain-up", "80.00", "补记跨区流量");
+        assertThat(increase.statusCode()).isEqualTo(201);
+        assertThat(data(increase).path("difference").decimalValue()).isEqualByComparingTo("20.00");
+
+        JsonNode expenseNode = data(get(detailPath(teamId, application), ownerSession)).path("expense");
+        assertThat(expenseNode.path("confirmedAmount").decimalValue()).isEqualByComparingTo(CONFIRMED_AMOUNT);
+        assertThat(expenseNode.path("currentAmount").decimalValue()).isEqualByComparingTo("80.00");
+        assertThat(expenseNode.path("releasedAmount").decimalValue()).isEqualByComparingTo("25.00");
+        assertThat(expenseNode.path("operationNumber").asText()).isEqualTo("op-chain-settle");
+
+        // 多笔更正按写入顺序逐笔给出差额与原因，后一笔的变动前等于前一笔的变动后。
+        JsonNode corrections = expenseNode.path("corrections");
+        assertThat(corrections).hasSize(2);
+        assertThat(corrections.get(0).path("amountBefore").decimalValue()).isEqualByComparingTo("75.00");
+        assertThat(corrections.get(0).path("amountAfter").decimalValue()).isEqualByComparingTo(CORRECTED_AMOUNT);
+        assertThat(corrections.get(0).path("difference").decimalValue()).isEqualByComparingTo("-15.00");
+        assertThat(corrections.get(0).path("reason").asText()).isEqualTo("第三方账单减免");
+        assertThat(corrections.get(1).path("amountBefore").decimalValue()).isEqualByComparingTo(CORRECTED_AMOUNT);
+        assertThat(corrections.get(1).path("amountAfter").decimalValue()).isEqualByComparingTo("80.00");
+        assertThat(corrections.get(1).path("difference").decimalValue()).isEqualByComparingTo("20.00");
+        assertThat(corrections.get(1).path("reason").asText()).isEqualTo("补记跨区流量");
+
+        // 原确认金额不随更正变化，当前金额等于原确认金额加两笔差额。
+        assertThat(expenseNode.path("actualAmount").decimalValue()).isEqualByComparingTo(CONFIRMED_AMOUNT);
+        assertThat(expenseNode.path("confirmedAmount").decimalValue()
+                .add(corrections.get(0).path("difference").decimalValue())
+                .add(corrections.get(1).path("difference").decimalValue()))
+                .isEqualByComparingTo(expenseNode.path("currentAmount").decimalValue());
     }
 
     @Test
