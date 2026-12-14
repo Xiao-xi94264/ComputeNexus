@@ -20,4 +20,11 @@ public interface TeamRepository extends CrudRepository<Team, Long> {
             + "WHERE name = :name AND owner_account_id = :ownerAccountId ORDER BY id LIMIT 1")
     Optional<Team> findFirstByNameAndOwnerAccountId(@Param("name") String name,
                                                     @Param("ownerAccountId") Long ownerAccountId);
+
+    /**
+     * 读取团队的模拟业务数据标记：团队租借记录列表与详情按所属团队带回同一标记（ADR 0026）。
+     * 团队不存在时返回空，由调用方按不可查看处理。
+     */
+    @Query("SELECT simulated_business_data FROM team WHERE id = :teamId")
+    Optional<Boolean> findSimulatedBusinessDataById(@Param("teamId") long teamId);
 }

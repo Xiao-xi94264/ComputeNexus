@@ -99,6 +99,27 @@ class RentalHistoryListTest {
     }
 
     @Test
+    void marksEveryListItemOfSimulatedTeamAndLeavesNormalTeamUnmarked() throws Exception {
+        long simulatedTeam = insertTeam("演示租借团队", ownerId);
+        jdbcTemplate.update("UPDATE team SET simulated_business_data = TRUE WHERE id = ?", simulatedTeam);
+        long simulatedProject = insertProject(simulatedTeam, "演示项目");
+        addMember(simulatedTeam, "list-member", ownerSession);
+        long simulatedRecord = insertApplication(simulatedTeam, simulatedProject, memberId, "APPROVED", RECORDED_AT);
+        long simulatedRejected = insertApplication(simulatedTeam, simulatedProject, memberId, "REJECTED", RECORDED_AT);
+
+        JsonNode simulatedPage = page(get(LIST_PATH.formatted(simulatedTeam), ownerSession));
+        assertThat(ids(simulatedPage)).containsExactlyInAnyOrder(simulatedRecord, simulatedRejected);
+        assertThat(simulatedPage.path("totalItems").asLong()).isEqualTo(2);
+        simulatedPage.path("items")
+                .forEach(item -> assertThat(item.path("simulatedBusinessData").asBoolean()).isTrue());
+
+        JsonNode normalPage = page(get(LIST_PATH.formatted(teamId), ownerSession));
+        assertThat(normalPage.path("items")).isNotEmpty();
+        normalPage.path("items")
+                .forEach(item -> assertThat(item.path("simulatedBusinessData").asBoolean()).isFalse());
+    }
+
+    @Test
     void combinesFiltersAndPaginatesApplicationsOnceWithStableOrderAndTotal() throws Exception {
         long team = insertTeam("分页团队", ownerId);
         long project = insertProject(team, "筛选项目");

@@ -13,8 +13,8 @@ import java.util.List;
  * <p>确认金额等于登记的实际费用，释放额度取结算时固化的值（规格第 5 节）；两者只在已结算时有值，
  * 待费用确认与待修改的登记只返回登记金额与状态。凭证对负责人与本人开放（规格第 4 节详情行）。
  *
- * <p>费用更正记录与模拟业务数据标记不属于本视图：前者随更正回查票、后者随演示标记票接入，
- * 这里不提前返回空位字段。
+ * <p>费用更正记录与模拟业务数据标记不属于本视图：前者随更正回查票接入；后者由所属
+ * {@link RentalHistoryDetail} 的顶层字段统一标注，本视图不重复返回。
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record RentalHistoryExpenseView(

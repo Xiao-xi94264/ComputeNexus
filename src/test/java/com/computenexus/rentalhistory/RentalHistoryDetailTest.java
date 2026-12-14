@@ -18,6 +18,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,6 +70,30 @@ class RentalHistoryDetailTest {
         offerId = insert("offer", Map.of("platform_id", platformId, "gpu_model_id", gpuModelId,
                 "gpu_count", 1, "configuration", "16 vCPU", "source_url", "https://detail.example/a100",
                 "rental_entry_url", "https://detail.example/a100/rent", "entry_status", "CONFIRMED_AVAILABLE"));
+    }
+
+    @Test
+    void marksSimulatedTeamRecordWhileKeepingSavedQuoteSourceAndVerificationTime() throws Exception {
+        long simulatedTeam = insertTeam("演示详情团队", ownerId);
+        jdbcTemplate.update("UPDATE team SET simulated_business_data = TRUE WHERE id = ?", simulatedTeam);
+        long simulatedProject = insert("project", Map.of("name", "演示详情项目", "team_id", simulatedTeam));
+        long application = insertApplication(simulatedTeam, simulatedProject, memberId, "SETTLED", "100.00");
+        insertSnapshot(application, "详情平台", "16 vCPU", "1.00");
+        insertSettledExpense(application, "75.00", "25.00", "op-demo-settle");
+
+        JsonNode simulated = data(get(detailPath(simulatedTeam, application), ownerSession));
+        assertThat(simulated.path("simulatedBusinessData").asBoolean()).isTrue();
+        assertThat(simulated.path("status").asText()).isEqualTo("SETTLED");
+        assertThat(simulated.path("expense").path("status").asText()).isEqualTo("SETTLED");
+        // 标记不替换快照：同一条记录仍返回提交时保存的公开报价来源与核验时间。
+        assertThat(simulated.path("snapshot").path("sourceUrl").asText())
+                .isEqualTo("https://detail.example/a100");
+        assertThat(Instant.parse(simulated.path("snapshot").path("verifiedAt").asText()))
+                .isEqualTo(RECORDED_AT.toInstant());
+
+        long normalApplication = insertApplication(teamId, projectId, memberId, "APPROVED", "100.00");
+        JsonNode normal = data(get(detailPath(teamId, normalApplication), ownerSession));
+        assertThat(normal.path("simulatedBusinessData").asBoolean()).isFalse();
     }
 
     @Test
