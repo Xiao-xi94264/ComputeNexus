@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * 费用登记接口：提交、读取与确认。
@@ -39,6 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public class ExpenseController {
+
+    private static final String CORRECTIONS_PATH = "/expenses/{expenseId}/corrections";
 
     private final CurrentAccountService currentAccountService;
 
@@ -118,7 +121,7 @@ public class ExpenseController {
         }
     }
 
-    @PostMapping("/expenses/{expenseId}/corrections")
+    @PostMapping(CORRECTIONS_PATH)
     public ResponseEntity<Result<ExpenseCorrectionResponse>> correctExpense(
             @PathVariable("expenseId") String expenseId,
             @RequestBody ExpenseCorrectionRequest request,
@@ -137,11 +140,14 @@ public class ExpenseController {
 
     /**
      * 请求体缺失或不是合法 JSON：参数解析阶段抛出，进不了方法体内的 try/catch，
-     * 在此按输入类失败返回 400 {@code INVALID_INPUT}，不用容器默认错误页。
+     * 更正接口按规格返回 422，其他费用入口沿用 400。
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ResponseEntity<Result<Void>> unreadableBody() {
-        return failure(new BizException(ErrorCode.INVALID_INPUT, "请求体缺失或格式不合法"));
+    public ResponseEntity<Result<Void>> unreadableBody(HttpServletRequest request) {
+        boolean correction = ("/api/v1" + CORRECTIONS_PATH)
+                .equals(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        ErrorCode code = correction ? ErrorCode.EXPENSE_CORRECTION_INVALID_INPUT : ErrorCode.INVALID_INPUT;
+        return failure(new BizException(code, "请求体缺失或格式不合法"));
     }
 
     private <T> ResponseEntity<Result<T>> failure(BizException e) {

@@ -50,7 +50,7 @@ public class ExpenseAccessGuard {
     @Transactional(readOnly = true)
     public Expense requireOwner(long expenseId, long accountId) {
         Expense expense = expenseRepository.findById(expenseId)
-                .orElseThrow(this::expenseNotFound);
+                .orElseThrow(ExpenseAccessGuard::expenseNotFound);
         if (!applicationViewScope.canView(expense.getTeamId(), expense.getApplicantAccountId(), accountId)) {
             throw expenseNotFound();
         }
@@ -60,7 +60,23 @@ public class ExpenseAccessGuard {
         return expense;
     }
 
-    private BizException expenseNotFound() {
+    /** 非法编号与不可见登记使用同一个错误。 */
+    static long parseExpenseId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw expenseNotFound();
+        }
+        try {
+            long value = Long.parseLong(raw.trim());
+            if (value < 1) {
+                throw expenseNotFound();
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw expenseNotFound();
+        }
+    }
+
+    static BizException expenseNotFound() {
         return new BizException(ErrorCode.EXPENSE_NOT_FOUND, EXPENSE_NOT_FOUND_MESSAGE);
     }
 }

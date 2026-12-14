@@ -55,7 +55,7 @@ public class ExpenseCorrectionService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CorrectionResult correct(String expenseIdRaw, ExpenseCorrectionRequest request, long accountId) {
-        long expenseId = parseExpenseId(expenseIdRaw);
+        long expenseId = ExpenseAccessGuard.parseExpenseId(expenseIdRaw);
         Expense expense = expenseAccessGuard.requireOwner(expenseId, accountId);
         if (expense.getStatus() != ExpenseStatus.SETTLED) {
             throw new BizException(ErrorCode.EXPENSE_INVALID_TRANSITION, "费用登记尚未结算");
@@ -66,9 +66,10 @@ public class ExpenseCorrectionService {
             throw new BizException(ErrorCode.EXPENSE_INVALID_TRANSITION, "算力申请尚未结算");
         }
 
-        String operationNumber = requireText(request.operationNumber(), 64, "操作编号");
-        String reason = requireText(request.reason(), 500, "更正原因");
-        BigDecimal amountAfter = ExpenseAmountRules.parsePositive(request.correctedAmount(), "更正后金额");
+        String rawOperationNumber = request.operationNumber();
+        String operationNumber = requireText(rawOperationNumber == null ? null : rawOperationNumber.trim(),
+                64, "操作编号");
+        String reason = request.reason();
 
         // 团队锁同时串行化同一登记的历史读取和新差额写入。
         TeamBudget team = budgetRepository.lockTeamBudget(expense.getTeamId())
@@ -76,14 +77,25 @@ public class ExpenseCorrectionService {
         BigDecimal originalAmount = expense.getActualAmount();
         Optional<ExpenseCorrection> previous = correctionRepository.findByExpenseIdAndOperationNumber(expenseId,
                 operationNumber);
+        BigDecimal amountAfter;
+        try {
+            amountAfter = ExpenseAmountRules.parsePositive(request.correctedAmount(), "更正后金额");
+        } catch (BizException e) {
+            if (previous.isPresent()) {
+                throw operationConflict();
+            }
+            throw e;
+        }
         if (previous.isPresent()) {
             ExpenseCorrection correction = previous.get();
-            if (correction.amountAfter().compareTo(amountAfter) != 0 || !correction.reason().equals(reason)) {
+            if (!correction.operationNumber().equals(operationNumber)
+                    || correction.amountAfter().compareTo(amountAfter) != 0 || !correction.reason().equals(reason)) {
                 throw operationConflict();
             }
             return new CorrectionResult(new ExpenseCorrectionResponse(originalAmount, correction), false);
         }
 
+        requireText(reason, 500, "更正原因");
         BigDecimal amountBefore = originalAmount.add(correctionRepository.sumDifferences(expenseId));
         BigDecimal difference = amountAfter.subtract(amountBefore);
         if (difference.signum() == 0) {
@@ -124,9 +136,8 @@ public class ExpenseCorrectionService {
         transactionRepository.insert(transaction);
     }
 
-    private String requireText(String raw, int maxLength, String label) {
-        String value = raw == null ? "" : raw.trim();
-        if (value.isBlank() || value.length() > maxLength) {
+    private String requireText(String value, int maxLength, String label) {
+        if (value == null || value.isBlank() || value.length() > maxLength) {
             throw new BizException(ErrorCode.EXPENSE_CORRECTION_INVALID_INPUT, label + "为空或超出长度限制");
         }
         return value;
@@ -134,18 +145,6 @@ public class ExpenseCorrectionService {
 
     private BizException operationConflict() {
         return new BizException(ErrorCode.OPERATION_CONFLICT, "操作编号已用于另一笔操作或更正内容不同");
-    }
-
-    private long parseExpenseId(String raw) {
-        try {
-            long id = Long.parseLong(raw.trim());
-            if (id > 0) {
-                return id;
-            }
-        } catch (NumberFormatException ignored) {
-            // 无效编号同样按费用登记不可见处理。
-        }
-        throw new BizException(ErrorCode.EXPENSE_NOT_FOUND, "费用登记不存在");
     }
 
     public record CorrectionResult(ExpenseCorrectionResponse response, boolean created) {

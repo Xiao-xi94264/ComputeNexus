@@ -23,8 +23,12 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 /**
  * 04 票验收：负责人确认费用时在同一事务内结算团队与项目预算。
@@ -310,6 +314,9 @@ class ExpenseConfirmationTest {
         assertThat(dataOf(replay)).isEqualTo(dataOf(first));
         assertError(correct(expenseId, firstOperation, "55.00", "账单减免", owner), 409, "OPERATION_CONFLICT");
         assertError(correct(expenseId, firstOperation, "60.00", "另一个原因", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "0.00", "账单减免", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "60.00", " ", owner), 409, "OPERATION_CONFLICT");
+        assertError(correct(expenseId, firstOperation, "60.00", " 账单减免 ", owner), 409, "OPERATION_CONFLICT");
         assertThat(expenseCorrectionCount(expenseId)).isEqualTo(2);
         assertThat(budgetTransactionCount(applicationId)).isEqualTo(8);
         assertThat(teamConfirmedExpense()).isEqualByComparingTo("90.00");
@@ -350,6 +357,10 @@ class ExpenseConfirmationTest {
                 404, "EXPENSE_NOT_FOUND");
         assertError(correct(expenseId, " ", "60.00", "账单减免", owner), 422, "INVALID_INPUT");
         assertError(correct(expenseId, operation, "60.00", " ", owner), 422, "INVALID_INPUT");
+        assertError(post("/api/v1/expenses/" + expenseId + "/corrections",
+                """
+                {"operationNumber":"wrong-shape","correctedAmount":"60.00","reason":[]}
+                """, owner), 422, "INVALID_INPUT");
         for (String amount : List.of("75.00", "0.00", "-1.00", "60.001", "10000000000.00")) {
             assertError(correct(expenseId, operation, amount, "账单减免", owner), 422, "INVALID_AMOUNT");
         }
@@ -357,6 +368,53 @@ class ExpenseConfirmationTest {
         assertThat(budgetTransactionCount(applicationId)).isEqualTo(4);
         assertThat(teamConfirmedExpense()).isEqualByComparingTo("75.00");
         assertThat(projectConfirmedExpense()).isEqualByComparingTo("75.00");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentBudgetLimitChangeChecksLatestConfirmedSpending(boolean teamLimit) throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, owner).statusCode()).isEqualTo(200);
+        String budgetPath = "/api/v1/teams/" + teamAId
+                + (teamLimit ? "/budget" : "/projects/" + projectA1Id + "/budget");
+        String requestBody = objectMapper.writeValueAsString(
+                Map.of(teamLimit ? "totalBudget" : "projectLimit", "90.00"));
+        HttpRequest configure = HttpRequest.newBuilder(URI.create(accounts.url(budgetPath)))
+                .header("Content-Type", "application/json")
+                .header("Cookie", "JSESSIONID=" + owner)
+                .PUT(HttpRequest.BodyPublishers.ofString(requestBody))
+                .build();
+
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            Future<HttpResponse<String>> configuration;
+            try (var connection = jdbcTemplate.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                // 模拟一笔结算后的支出增额已写入两级预算，事务尚未提交。
+                try (var teamUpdate = connection.prepareStatement(
+                        "UPDATE team_budget SET confirmed_expense = 110.00 WHERE team_id = ?");
+                     var projectUpdate = connection.prepareStatement(
+                             "UPDATE project_budget SET confirmed_expense = 110.00 WHERE project_id = ?")) {
+                    teamUpdate.setLong(1, teamAId);
+                    teamUpdate.executeUpdate();
+                    projectUpdate.setLong(1, projectA1Id);
+                    projectUpdate.executeUpdate();
+                }
+                configuration = worker.submit(() -> httpClient.send(configure, HttpResponse.BodyHandlers.ofString()));
+                await().pollInterval(10, TimeUnit.MILLISECONDS).atMost(2, TimeUnit.SECONDS).until(() ->
+                        jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID IS NOT NULL",
+                                Integer.class) == 1);
+                connection.commit();
+            }
+            assertError(configuration.get(5, TimeUnit.SECONDS), 409, "BUDGET_LIMIT_TOO_LOW");
+        } finally {
+            worker.shutdownNow();
+        }
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo("110.00");
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo("110.00");
     }
 
     private long expenseCorrectionCount(long expenseId) {

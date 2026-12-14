@@ -7,6 +7,7 @@ import com.computenexus.domain.Account;
 import com.computenexus.domain.ProjectBudget;
 import com.computenexus.dto.ProjectBudgetUpdateRequest;
 import com.computenexus.dto.ProjectBudgetView;
+import com.computenexus.mapper.BudgetOccupationRepository;
 import com.computenexus.mapper.ProjectBudgetRepository;
 import com.computenexus.mapper.ProjectRepository;
 import org.springframework.stereotype.Service;
@@ -48,12 +49,16 @@ public class ProjectBudgetService {
 
     private final ProjectRepository projectRepository;
 
+    private final BudgetOccupationRepository budgetOccupationRepository;
+
     public ProjectBudgetService(TeamBudgetAccessGuard accessGuard,
                                 ProjectBudgetRepository projectBudgetRepository,
-                                ProjectRepository projectRepository) {
+                                ProjectRepository projectRepository,
+                                BudgetOccupationRepository budgetOccupationRepository) {
         this.accessGuard = accessGuard;
         this.projectBudgetRepository = projectBudgetRepository;
         this.projectRepository = projectRepository;
+        this.budgetOccupationRepository = budgetOccupationRepository;
     }
 
     @Transactional(readOnly = true)
@@ -73,7 +78,8 @@ public class ProjectBudgetService {
         BigDecimal projectLimit = BudgetAmountRules.requireAmount(
                 request == null ? null : request.projectLimit(), LIMIT_LABEL);
 
-        Optional<ProjectBudget> existing = projectBudgetRepository.findByTeamIdAndProjectId(teamId, projectId);
+        // 和更正共用预算行锁，保存整行时使用锁定后的支出与占用。
+        Optional<ProjectBudget> existing = budgetOccupationRepository.lockProjectBudget(teamId, projectId);
         ProjectBudget budget;
         if (existing.isPresent()) {
             budget = existing.get();
