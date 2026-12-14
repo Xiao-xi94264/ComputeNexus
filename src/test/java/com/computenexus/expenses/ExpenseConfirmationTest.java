@@ -476,31 +476,96 @@ class ExpenseConfirmationTest {
     void repeatedConfirmationDoesNotSettleTwice() throws Exception {
         long applicationId = approvedApplication();
         long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
-        assertThat(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_A_USERNAME)).statusCode())
-                .isEqualTo(200);
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertNothingSettled(applicationId, expenseId);
+
+        HttpResponse<String> first = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(first.statusCode()).isEqualTo(200);
+        JsonNode firstData = dataOf(first);
+        assertThat(firstData.required("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(firstData.required("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
         List<Map<String, Object>> transactionsAfterSettlement = budgetTransactionsOf(applicationId);
         assertThat(transactionsAfterSettlement).hasSize(4);
-
-        // 同一操作编号重放：返回原确认结果，不重复结算、不重复释放。
-        HttpResponse<String> replay = confirm(expenseId, CONFIRMATION_OPERATION,
-                accounts.login(OWNER_A_USERNAME));
-        assertThat(replay.statusCode()).as("重放应返回原结果，实得 %s", replay.body()).isEqualTo(200);
-        JsonNode replayData = dataOf(replay);
-        assertThat(replayData.path("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
-        assertThat(replayData.path("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
-        assertThat(replayData.path("operationNumber").asText()).isEqualTo(CONFIRMATION_OPERATION);
-        assertThat(replayData.path("budgetTransactions")).hasSize(2);
-        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
-        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
-        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
-
-        // 换一个操作编号再次确认：已结算的登记不再接受新的结算，预算与流水保持原值。
-        assertError(confirm(expenseId, "confirmation-04-0002", accounts.login(OWNER_A_USERNAME)),
-                409, "INVALID_TRANSITION");
-        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
-        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
-        assertThat(projectConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertBothBudgetsSettled();
+        assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
         assertThat(expenseColumn(expenseId, "operation_no")).isEqualTo(CONFIRMATION_OPERATION);
+        String confirmedAt = expenseColumn(expenseId, "confirmed_at");
+        assertThat(confirmedAt).isNotNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT released_amount FROM expense WHERE id = ?",
+                BigDecimal.class, expenseId)).isEqualByComparingTo(RELEASED_AMOUNT);
+
+        List<Map<String, Object>> settlementTransactions = transactionsAfterSettlement.stream()
+                .filter(transaction -> "SETTLE".equals(transaction.get("change_type")))
+                .toList();
+        assertThat(settlementTransactions).extracting(row -> row.get("budget_object"))
+                .containsExactly("TEAM", "PROJECT");
+        assertThat(settlementTransactions).extracting(row -> row.get("expense_id"))
+                .containsExactly(expenseId, expenseId);
+        assertThat(firstData.required("budgetTransactions"))
+                .extracting(transaction -> transaction.required("transactionId").asLong())
+                .containsExactlyElementsOf(settlementTransactions.stream()
+                        .map(row -> (Long) row.get("id")).toList());
+
+        HttpResponse<String> replay = confirm(expenseId, CONFIRMATION_OPERATION, owner);
+        assertThat(replay.statusCode()).as("重放应返回原结果，实得 %s", replay.body()).isEqualTo(200);
+        assertThat(dataOf(replay)).isEqualTo(firstData);
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
+        assertBothBudgetsSettled();
+        assertThat(expenseColumn(expenseId, "confirmed_at")).isEqualTo(confirmedAt);
+
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, null), 401, "AUTH_REQUIRED");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(MEMBER_A1_USERNAME)),
+                403, "FORBIDDEN");
+        assertError(confirm(expenseId, CONFIRMATION_OPERATION, accounts.login(OWNER_B_USERNAME)),
+                404, "EXPENSE_NOT_FOUND");
+        assertError(confirm(expenseId, "confirmation-04-0002", owner), 409, "INVALID_TRANSITION");
+        assertThat(budgetTransactionsOf(applicationId)).isEqualTo(transactionsAfterSettlement);
+        assertBothBudgetsSettled();
+        assertThat(expenseColumn(expenseId, "operation_no")).isEqualTo(CONFIRMATION_OPERATION);
+    }
+
+    @Test
+    void concurrentConfirmationWithSameOperationReturnsOneSettlement() throws Exception {
+        long applicationId = approvedApplication();
+        long expenseId = submittedExpense(applicationId, standardItems(), List.of(EVIDENCE_URL_ONE));
+        String owner = accounts.login(OWNER_A_USERNAME);
+        assertNothingSettled(applicationId, expenseId);
+
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            Future<HttpResponse<String>> first;
+            Future<HttpResponse<String>> retry;
+            try (var connection = jdbcTemplate.getDataSource().getConnection()) {
+                connection.setAutoCommit(false);
+                try (var statement = connection.prepareStatement(
+                        "SELECT id FROM team_budget WHERE team_id = ? FOR UPDATE")) {
+                    statement.setLong(1, teamAId);
+                    statement.executeQuery().close();
+                }
+                // 两个请求都进入结算并等待团队预算锁，再让它们依次继续。
+                first = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
+                retry = workers.submit(() -> confirm(expenseId, CONFIRMATION_OPERATION, owner));
+                awaitBlockedRequests(2);
+                connection.commit();
+            }
+
+            HttpResponse<String> firstResponse = first.get(5, TimeUnit.SECONDS);
+            HttpResponse<String> retryResponse = retry.get(5, TimeUnit.SECONDS);
+            assertThat(firstResponse.statusCode()).as("首次请求实得 %s", firstResponse.body()).isEqualTo(200);
+            assertThat(retryResponse.statusCode()).as("并发重试实得 %s", retryResponse.body()).isEqualTo(200);
+            JsonNode settlement = dataOf(firstResponse);
+            assertThat(dataOf(retryResponse)).isEqualTo(settlement);
+            assertThat(settlement.required("confirmedAmount").decimalValue()).isEqualByComparingTo(ACTUAL_AMOUNT);
+            assertThat(settlement.required("releasedAmount").decimalValue()).isEqualByComparingTo(RELEASED_AMOUNT);
+            assertThat(settlement.required("budgetTransactions")).hasSize(2);
+
+            assertBothBudgetsSettled();
+            assertThat(expenseStatus(expenseId)).isEqualTo("SETTLED");
+            assertThat(applicationStatus(applicationId)).isEqualTo("SETTLED");
+            assertThat(budgetTransactionCount(applicationId)).isEqualTo(4);
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     @Test
@@ -724,9 +789,16 @@ class ExpenseConfirmationTest {
                 BigDecimal.class, teamAId, projectA1Id);
     }
 
+    private void assertBothBudgetsSettled() {
+        assertThat(teamOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(projectOccupiedBudget()).isEqualByComparingTo("0.00");
+        assertThat(teamConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+        assertThat(projectConfirmedExpense()).isEqualByComparingTo(ACTUAL_AMOUNT);
+    }
+
     private List<Map<String, Object>> budgetTransactionsOf(long applicationId) {
         return jdbcTemplate.queryForList("""
-                SELECT operation_no, team_id, project_id, compute_application_id, budget_object,
+                SELECT id, operation_no, team_id, project_id, compute_application_id, expense_id, budget_object,
                        change_type, amount_before, amount_after, recorded_at
                 FROM budget_transaction
                 WHERE compute_application_id = ?
