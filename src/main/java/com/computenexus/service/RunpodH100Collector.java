@@ -1,5 +1,6 @@
 package com.computenexus.service;
 
+import com.computenexus.common.ClockProvider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -23,10 +24,12 @@ public final class RunpodH100Collector implements ThirdPlatformCollector {
             "(?s)<script\\b[^>]*\\btype=\"application/ld\\+json\"[^>]*>(.*?)</script>");
 
     private final ObjectMapper objectMapper;
+    private final ClockProvider clockProvider;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-    public RunpodH100Collector(ObjectMapper objectMapper) {
+    public RunpodH100Collector(ObjectMapper objectMapper, ClockProvider clockProvider) {
         this.objectMapper = objectMapper;
+        this.clockProvider = clockProvider;
     }
 
     @Override
@@ -42,7 +45,7 @@ public final class RunpodH100Collector implements ThirdPlatformCollector {
                 throw new IllegalStateException("Runpod 定价页返回 HTTP " + response.statusCode());
             }
             BigDecimal price = secureCloudRate(response.body());
-            Instant verifiedAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+            Instant verifiedAt = clockProvider.now().truncatedTo(ChronoUnit.SECONDS);
             // 容器盘另行计费。公开算力单价无法确定该方案的全部必收项。
             return new QuoteCollectionResult(target.offerId(), PRICING_PAGE.toString(), verifiedAt, "USD",
                     CostEstimateService.BILLING_MODE_PER_GPU, price, null, null, null);
@@ -65,8 +68,11 @@ public final class RunpodH100Collector implements ThirdPlatformCollector {
                     if ("Secure Cloud".equals(offer.path("name").asText())
                             && "USD".equals(offer.path("priceCurrency").asText())) {
                         String price = offer.path("price").asText();
-                        if (price.matches("[0-9]+\\.[0-9]{2}") && new BigDecimal(price).signum() > 0) {
-                            return new BigDecimal(price);
+                        if (price.matches("[0-9]+(?:\\.[0-9]{1,2})?")) {
+                            BigDecimal amount = new BigDecimal(price);
+                            if (amount.signum() > 0) {
+                                return amount;
+                            }
                         }
                     }
                 }

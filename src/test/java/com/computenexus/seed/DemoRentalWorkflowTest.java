@@ -1,5 +1,6 @@
 package com.computenexus.seed;
 
+import com.computenexus.common.ClockProvider;
 import com.computenexus.service.FoundationSeedService;
 import com.computenexus.service.QuoteCollectionResult;
 import com.computenexus.service.QuoteCollectionService;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 
@@ -55,6 +57,8 @@ class DemoRentalWorkflowTest {
     private FoundationSeedService seed;
     @Autowired
     private QuoteCollectionService collection;
+    @Autowired
+    private ClockProvider clockProvider;
 
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
     private String admin;
@@ -94,27 +98,41 @@ class DemoRentalWorkflowTest {
     }
 
     @Test
+    void replaysVerifiedCsvWithoutExternalCalls() throws Exception {
+        JsonNode imported = importVerifiedBackup();
+        assertBackupQuote(imported.get(0).path("offerId").asLong(), RUNPOD, "4.39");
+        assertBackupQuote(imported.get(1).path("offerId").asLong(), LAMBDA, "4.89");
+    }
+
+    private void assertBackupQuote(long offer, String source, String rate) throws Exception {
+        JsonNode quote = get("/offers/" + offer + "/quotes", null).path("items").get(0);
+        assertThat(quote.path("sourceUrl").asText()).isEqualTo(source);
+        assertThat(quote.path("verifiedAt").asText()).isEqualTo("2026-12-14T10:48:44Z");
+        money(quote, "unitPrice", rate);
+    }
+
+    private JsonNode importVerifiedBackup() throws Exception {
+        assertThat(gpuModel("https://www.nvidia.com/en-us/data-center/h100/")).isEqualTo(1);
+        assertThat(platform("Runpod", RUNPOD)).isEqualTo(1);
+        assertThat(platform("Lambda", LAMBDA)).isEqualTo(2);
+        var resource = new ClassPathResource("team-rental-history-06/verified-quotes.csv");
+        JsonNode imported = importCsv(resource.getContentAsString(StandardCharsets.UTF_8));
+        assertThat(imported).hasSize(2);
+        return imported;
+    }
+
+    @Test
     @EnabledIfSystemProperty(named = "computenexus.demo.live", matches = "true")
     void comparesRealPublicQuotesAndTracesRunpodCollection() throws Exception {
-        long model = gpuModel("https://www.nvidia.com/en-us/data-center/h100/");
-        long runpodPlatform = platform("Runpod", RUNPOD);
-        long lambdaPlatform = platform("Lambda", LAMBDA);
-        String backup;
-        try (var stream = getClass().getResourceAsStream("/team-rental-history-06/verified-quotes.csv")) {
-            backup = new String(stream.readAllBytes(), StandardCharsets.UTF_8)
-                    .replaceFirst("(?m)^1,1,", runpodPlatform + "," + model + ",")
-                    .replaceFirst("(?m)^2,1,", lambdaPlatform + "," + model + ",");
-        }
-        JsonNode imported = importCsv(backup);
+        JsonNode imported = importVerifiedBackup();
         long runpod = imported.get(0).path("offerId").asLong();
         long lambda = imported.get(1).path("offerId").asLong();
         String lambdaVerifiedAt = get("/offers/" + lambda + "/quotes", null).path("items").get(0)
                 .path("verifiedAt").asText();
 
-        var outcome = collection.collect(new RunpodH100Collector(json), runpod);
+        var outcome = collection.collect(new RunpodH100Collector(json, clockProvider), runpod);
         Instant verifiedAt = outcome.quote().getVerifiedAt();
         String rate = outcome.quote().getUnitPrice().toPlainString();
-        assertThat(rate).isEqualTo("4.39");
         assertCollected(runpod, outcome.collectionRunId(), "Runpod", RUNPOD, verifiedAt, rate);
 
         data(send("PUT", "/admin/offers/" + runpod + "/entry-status", admin,
@@ -176,6 +194,12 @@ class DemoRentalWorkflowTest {
                 Map.of("operationNumber", settlementOperation), 200);
         money(confirmation, "confirmedAmount", "75");
         money(confirmation, "releasedAmount", "25");
+
+        String newerSource = "https://first.example/quote-updated";
+        Instant newerVerification = verifiedAt.plusSeconds(30);
+        post("/admin/offers/" + selected + "/quotes", admin, Map.of("sourceUrl", newerSource,
+                "verifiedAt", newerVerification.toString(), "currency", "USD", "billingMode", "PER_GPU_HOUR",
+                "unitPrice", 6, "mandatoryFee", 0), 201);
 
         String history = team + "/rental-history";
         JsonNode detail = get(history + "/" + application, owner);
