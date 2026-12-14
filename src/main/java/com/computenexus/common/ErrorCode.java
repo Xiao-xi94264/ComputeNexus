@@ -196,6 +196,12 @@ public enum ErrorCode {
     /** 算力申请：申请不存在或超出查看范围，两者返回同一结果（规格第 4 节，按不可见处理）。 */
     APPLICATION_NOT_FOUND("APPLICATION_NOT_FOUND", 404),
 
+    /** 团队租借记录读取要求有效登录会话。 */
+    RENTAL_HISTORY_AUTH_REQUIRED("AUTH_REQUIRED", 401),
+
+    /** 团队租借记录不存在或超出查看范围。 */
+    RENTAL_RECORD_NOT_FOUND("RENTAL_RECORD_NOT_FOUND", 404),
+
     /**
      * 算力申请：提交或重提所引用的报价待核验或已过期，不能作为提交依据（规格第 2.1 节）。
      *
