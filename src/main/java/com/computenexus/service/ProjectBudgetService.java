@@ -2,14 +2,17 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.BudgetAmountRules;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Account;
 import com.computenexus.domain.ProjectBudget;
+import com.computenexus.domain.TeamBudget;
 import com.computenexus.dto.ProjectBudgetUpdateRequest;
 import com.computenexus.dto.ProjectBudgetView;
 import com.computenexus.mapper.BudgetOccupationRepository;
 import com.computenexus.mapper.ProjectBudgetRepository;
 import com.computenexus.mapper.ProjectRepository;
+import com.computenexus.mapper.TeamBudgetRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,9 +31,8 @@ import java.util.Optional;
  * <p>降低上限的下限是该项目的已确认支出与已占用预算之和；新上限低于该下限时整体回滚，
  * 保留原上限与原剩余额度。金额精度与团队总预算共用 {@link BudgetAmountRules}。
  *
- * <p>币种不在此处出现：项目预算表按规格第 3 节只保存上限与两项已用额度，不保存币种，
- * 项目金额与团队共用团队预算已固定的币种；规格第 2 节允许项目上限在团队预算之前配置，
- * 此时尚无金额进入团队结算，不存在币种冲突。
+ * <p>新增项目预算保存人民币。历史项目预算缺少币种时沿用已固定的团队币种，
+ * 历史项目和团队都未定币种时保留未知。
  */
 @Service
 public class ProjectBudgetService {
@@ -51,14 +53,18 @@ public class ProjectBudgetService {
 
     private final BudgetOccupationRepository budgetOccupationRepository;
 
+    private final TeamBudgetRepository teamBudgetRepository;
+
     public ProjectBudgetService(TeamBudgetAccessGuard accessGuard,
                                 ProjectBudgetRepository projectBudgetRepository,
                                 ProjectRepository projectRepository,
-                                BudgetOccupationRepository budgetOccupationRepository) {
+                                BudgetOccupationRepository budgetOccupationRepository,
+                                TeamBudgetRepository teamBudgetRepository) {
         this.accessGuard = accessGuard;
         this.projectBudgetRepository = projectBudgetRepository;
         this.projectRepository = projectRepository;
         this.budgetOccupationRepository = budgetOccupationRepository;
+        this.teamBudgetRepository = teamBudgetRepository;
     }
 
     @Transactional(readOnly = true)
@@ -67,7 +73,9 @@ public class ProjectBudgetService {
         requireProjectInTeam(teamId, projectId);
         ProjectBudget budget = projectBudgetRepository.findByTeamIdAndProjectId(teamId, projectId)
                 .orElseThrow(() -> new BizException(ErrorCode.BUDGET_NOT_FOUND, PROJECT_BUDGET_NOT_FOUND_MESSAGE));
-        return ProjectBudgetView.of(budget);
+        String currency = teamBudgetRepository.findByTeamId(teamId)
+                .map(TeamBudget::getCurrency).orElse(null);
+        return ProjectBudgetView.of(budget, currency);
     }
 
     @Transactional
@@ -79,6 +87,8 @@ public class ProjectBudgetService {
                 request == null ? null : request.projectLimit(), LIMIT_LABEL);
 
         // 和更正共用预算行锁，保存整行时使用锁定后的支出与占用。
+        Optional<String> teamCurrency = budgetOccupationRepository.lockTeamBudget(teamId)
+                .map(TeamBudget::getCurrency);
         Optional<ProjectBudget> existing = budgetOccupationRepository.lockProjectBudget(teamId, projectId);
         ProjectBudget budget;
         if (existing.isPresent()) {
@@ -86,9 +96,12 @@ public class ProjectBudgetService {
             requireNotBelowUsed(budget, projectLimit);
             budget.setProjectLimit(projectLimit);
         } else {
+            String currency = DomesticCurrency.requireCny(teamCurrency.orElse(DomesticCurrency.CNY),
+                    ErrorCode.CURRENCY_MISMATCH);
             budget = new ProjectBudget(teamId, projectId, projectLimit);
+            budget.setCurrency(currency);
         }
-        return ProjectBudgetView.of(projectBudgetRepository.save(budget));
+        return ProjectBudgetView.of(projectBudgetRepository.save(budget), teamCurrency.orElse(null));
     }
 
     /**

@@ -81,6 +81,22 @@ public class AdminPlatformController {
         }
     }
 
+    @PutMapping("/{platformId}/mainland-china-status")
+    public ResponseEntity<Result<PlatformRegistrationResponse>> updateMainlandChinaStatus(
+            @PathVariable Long platformId, @RequestBody(required = false) MainlandChinaStatusRequest request,
+            HttpServletRequest httpRequest) {
+        try {
+            adminAccessGuard.requireAdmin(httpRequest);
+            return ResponseEntity.ok(Result.success(platformRegistrationService.updateMainlandChinaVerification(
+                    platformId, request == null ? null : request.mainlandChinaVerified())));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    public record MainlandChinaStatusRequest(Boolean mainlandChinaVerified) {
+    }
+
     private <T> ResponseEntity<Result<T>> failure(BizException e) {
         HttpStatus status = HttpStatus.valueOf(e.getErrorCode().getHttpStatus());
         return ResponseEntity.status(status).body(Result.failure(e.getErrorCode(), e.getMessage()));

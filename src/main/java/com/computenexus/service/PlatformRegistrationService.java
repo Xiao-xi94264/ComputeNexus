@@ -16,7 +16,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * 第三方平台登记。只负责新增平台及其报价有效期，不修改既有记录。
+ * 第三方平台登记及国内业务范围核验。
  *
  * <p>入参校验集中在服务层：名称必须有值，来源链接必须是可核对的 http/https 绝对地址，
  * 报价有效期必须是正整数小时；未指定时按规格第 5 节默认 24 小时生效。
@@ -77,14 +77,31 @@ public class PlatformRegistrationService {
         }
 
         Platform platform = new Platform(name, sourceUrl, quoteValidityHours);
+        platform.setMainlandChinaVerified(Boolean.TRUE.equals(request.getMainlandChinaVerified()));
         try {
             Platform saved = platformRepository.save(platform);
-            return new PlatformRegistrationResponse(saved.getId(), saved.getName(), saved.getSourceUrl(),
-                    saved.getQuoteValidityHours());
+            return responseOf(saved);
         } catch (DuplicateKeyException e) {
             // 并发登记同一来源链接时，数据库唯一约束兜底判重。
             throw platformExists();
         }
+    }
+
+    @Transactional
+    public PlatformRegistrationResponse updateMainlandChinaVerification(Long platformId, Boolean verified) {
+        if (platformId == null || platformId < 1 || verified == null) {
+            throw invalidInput("必须提供有效平台编号和 mainlandChinaVerified");
+        }
+
+        platformRepository.updateMainlandChinaVerification(platformId, verified);
+        Platform platform = platformRepository.findById(platformId)
+                .orElseThrow(() -> new BizException(ErrorCode.PLATFORM_NOT_FOUND, "第三方平台不存在"));
+        return responseOf(platform);
+    }
+
+    private PlatformRegistrationResponse responseOf(Platform platform) {
+        return new PlatformRegistrationResponse(platform.getId(), platform.getName(), platform.getSourceUrl(),
+                platform.getQuoteValidityHours(), platform.isMainlandChinaVerified());
     }
 
     private String requireName(String rawName) {

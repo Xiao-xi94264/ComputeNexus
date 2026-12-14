@@ -148,11 +148,11 @@ class BudgetFilterTest {
                 new BigDecimal("2.00"), "CNY", historicalQuote());
         OfferRow noQuote = insertOfferWithoutQuote();
         OfferRow otherCurrency = insertOfferWithQuote(new BigDecimal("2.99"), new BigDecimal("8.00"),
-                new BigDecimal("2.00"), "USD", validQuote());
+                new BigDecimal("2.00"), "CNY", validQuote());
 
         HttpResponse<String> response = post("/api/v1/offer-comparisons",
                 ("{\"offerIds\":[%d,%d,%d,%d],\"durationHours\":10,\"quantity\":3,"
-                        + "\"budgetAmount\":10000.00,\"budgetCurrency\":\"CNY\"}")
+                        + "\"budgetAmount\":10000.00,\"budgetCurrency\":\"USD\"}")
                         .formatted(missingFee.id(), historical.id(), noQuote.id(), otherCurrency.id()));
         assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(200);
         JsonNode data = dataOf(response);
@@ -161,7 +161,7 @@ class BudgetFilterTest {
 
         JsonNode rankings = data.path("priceRankings");
         assertThat(rankings).hasSize(1);
-        assertThat(rankings.get(0).path("currency").asText()).isEqualTo("USD");
+        assertThat(rankings.get(0).path("currency").asText()).isEqualTo("CNY");
         assertThat(rankings.get(0).path("entries"))
                 .extracting(entry -> entry.path("offerId").asLong())
                 .containsExactly(otherCurrency.id());
@@ -187,7 +187,7 @@ class BudgetFilterTest {
         // 币种不同：费用结果照常返回，但没有预算标记（不做汇率换算）。
         JsonNode otherCurrencyView = offers.get(3);
         assertThat(otherCurrencyView.path("cost").path("quoteStatus").asText()).isEqualTo("VALID");
-        assertThat(otherCurrencyView.path("cost").path("currency").asText()).isEqualTo("USD");
+        assertThat(otherCurrencyView.path("cost").path("currency").asText()).isEqualTo("CNY");
         assertThat(otherCurrencyView.has("withinBudget")).isFalse();
 
         // 省略标记的方案同样保留 3-3 原字段顺序，无预算字段。
@@ -332,8 +332,8 @@ class BudgetFilterTest {
 
     private long insertPlatform(String sourceUrl) {
         // 幂等插入：同一测试内多个方案复用同一平台记录，避免唯一约束冲突。
-        jdbcTemplate.update("MERGE INTO platform (name, source_url, quote_validity_hours) KEY (source_url) "
-                + "VALUES (?, ?, ?)", "对比平台", sourceUrl, 24);
+        jdbcTemplate.update("MERGE INTO platform (name, source_url, quote_validity_hours, mainland_china_verified) KEY (source_url) "
+                + "VALUES (?, ?, ?, TRUE)", "对比平台", sourceUrl, 24);
         Long id = jdbcTemplate.queryForObject("SELECT id FROM platform WHERE source_url = ?",
                 Long.class, sourceUrl);
         assertThat(id).isNotNull();

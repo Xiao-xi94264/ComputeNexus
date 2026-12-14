@@ -379,8 +379,8 @@ class IncompleteCostEstimateTest {
 
     private long insertPlatform(String sourceUrl) {
         // 幂等插入：同一测试内多个方案复用同一平台记录，避免唯一约束冲突。
-        jdbcTemplate.update("MERGE INTO platform (name, source_url, quote_validity_hours) KEY (source_url) "
-                + "VALUES (?, ?, ?)", "缺项估算平台", sourceUrl, 24);
+        jdbcTemplate.update("MERGE INTO platform (name, source_url, quote_validity_hours, mainland_china_verified) KEY (source_url) "
+                + "VALUES (?, ?, ?, TRUE)", "缺项估算平台", sourceUrl, 24);
         Long id = jdbcTemplate.queryForObject("SELECT id FROM platform WHERE source_url = ?",
                 Long.class, sourceUrl);
         assertThat(id).isNotNull();

@@ -151,8 +151,8 @@ class GroupedPriceRankingTest {
     }
 
     @Test
-    void groupsByModelCountAndCurrency() throws Exception {
-        // 型号、卡数、币种任一不同即不在同一可比范围：各自分组，组内独立升序。
+    void groupsPublicOffersByModelAndCount() throws Exception {
+        // 公开人民币方案按型号与卡数独立分组。
         OfferRow a100x8Cheap = insertOffer(MODEL_A100, 8, "CNY",
                 new BigDecimal("2.00"), new BigDecimal("20.00"), new BigDecimal("20.00"), validQuote());
         OfferRow a100x8Costly = insertOffer(MODEL_A100, 8, "CNY",
@@ -164,18 +164,14 @@ class GroupedPriceRankingTest {
         OfferRow h800x8 = insertOffer(MODEL_H800, 8, "CNY",
                 new BigDecimal("1.50"), new BigDecimal("5.00"), new BigDecimal("5.00"), validQuote());
         // 1.50 × 3 × 10 + 5.00 + 5.00 = 55.00
-        OfferRow a100x8Usd = insertOffer(MODEL_A100, 8, "USD",
-                new BigDecimal("20.00"), null, new BigDecimal("10.00"), validQuote());
-        // 20.00 × 3 × 10 + 10.00 = 610.00
-
         HttpResponse<String> response = post("/api/v1/offer-comparisons",
-                "{\"offerIds\":[%d,%d,%d,%d,%d],\"durationHours\":10,\"quantity\":3}"
-                        .formatted(a100x8Costly.id(), a100x8Cheap.id(), a100x4.id(), h800x8.id(), a100x8Usd.id()));
+                "{\"offerIds\":[%d,%d,%d,%d],\"durationHours\":10,\"quantity\":3}"
+                        .formatted(a100x8Costly.id(), a100x8Cheap.id(), a100x4.id(), h800x8.id()));
         assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(200);
         JsonNode data = dataOf(response);
 
         JsonNode groups = data.path("priceRankings");
-        assertThat(groups).hasSize(4);
+        assertThat(groups).hasSize(3);
 
         JsonNode a100x8Group = groups.get(0);
         assertThat(a100x8Group.path("gpuModelName").asText()).isEqualTo(MODEL_A100);
@@ -195,11 +191,6 @@ class GroupedPriceRankingTest {
         assertThat(h800x8Group.path("currency").asText()).isEqualTo("CNY");
         assertThat(entryIds(h800x8Group)).containsExactly(h800x8.id());
 
-        JsonNode usdGroup = groups.get(3);
-        assertThat(usdGroup.path("gpuModelName").asText()).isEqualTo(MODEL_A100);
-        assertThat(usdGroup.path("gpuCount").asInt()).isEqualTo(8);
-        assertThat(usdGroup.path("currency").asText()).isEqualTo("USD");
-        assertThat(entryIds(usdGroup)).containsExactly(a100x8Usd.id());
     }
 
     @Test
@@ -377,7 +368,7 @@ class GroupedPriceRankingTest {
     private long insertPlatform() {
         // 每个方案使用独立平台来源链接，避免唯一约束冲突。
         String sourceUrl = "https://quote.example/platform/" + (++offerSequence);
-        jdbcTemplate.update("INSERT INTO platform (name, source_url, quote_validity_hours) VALUES (?, ?, ?)",
+        jdbcTemplate.update("INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified) VALUES (?, ?, ?, TRUE)",
                 "对比平台", sourceUrl, 24);
         Long id = jdbcTemplate.queryForObject("SELECT id FROM platform WHERE source_url = ?",
                 Long.class, sourceUrl);

@@ -1,6 +1,7 @@
 package com.computenexus.service;
 
 import com.computenexus.common.BizException;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.ApplicationSnapshot;
 import com.computenexus.domain.Offer;
@@ -80,7 +81,9 @@ public class ApplicationProposalAssembler {
      *                      报价币种与团队币种不一致返回 {@link ErrorCode#CURRENCY_MISMATCH}
      */
     public ApplicationProposal resolve(ApplicationProposalInput input, String expectedCurrency) {
-        Offer offer = offerQueryService.getPublicOffer(Long.toString(input.offerId()));
+        Offer offer = DomesticCurrency.CNY.equals(expectedCurrency)
+                ? offerQueryService.getPublicOffer(Long.toString(input.offerId()))
+                : offerQueryService.getStoredOffer(input.offerId());
         ReferenceQuote quote = offer.getLatestQuote();
         QuoteStatus quoteStatus = offerQueryService.quoteStatus(quote);
         if (quote == null || quoteStatus != QuoteStatus.VALID) {

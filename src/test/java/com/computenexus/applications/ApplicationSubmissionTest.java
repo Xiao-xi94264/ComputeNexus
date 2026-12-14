@@ -298,7 +298,7 @@ class ApplicationSubmissionTest {
         long usdOffer = insertOfferWithQuote(new BigDecimal("9.50"), new BigDecimal("50.00"),
                 new BigDecimal("20.00"), "USD");
         assertError(post(submissionPath(teamAId), submissionBody(projectA1Id, usdOffer, "100.00", "24"),
-                memberSession), 409, "CURRENCY_MISMATCH");
+                memberSession), 404, "OFFER_NOT_FOUND");
         assertThat(countOf("compute_application")).isZero();
         assertThat(countOf("application_snapshot")).isZero();
 
@@ -399,8 +399,8 @@ class ApplicationSubmissionTest {
         int seq = ++offerSequence;
         String platformSource = "https://submit-platform.example/seq-" + seq;
         jdbcTemplate.update("""
-                INSERT INTO platform (name, source_url, quote_validity_hours)
-                VALUES ('提交平台', ?, 24)
+                INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified)
+                VALUES ('提交平台', ?, 24, TRUE)
                 """, platformSource);
         Long platformId = jdbcTemplate.queryForObject(
                 "SELECT id FROM platform WHERE source_url = ?", Long.class, platformSource);

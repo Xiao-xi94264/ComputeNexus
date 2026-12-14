@@ -6,21 +6,26 @@ import com.computenexus.dto.OfferConfigurationRequest;
 import com.computenexus.dto.OfferConfigurationResponse;
 import com.computenexus.dto.OfferEntryStatusRequest;
 import com.computenexus.dto.OfferEntryStatusResponse;
+import com.computenexus.dto.OfferQuoteView;
+import com.computenexus.dto.PageResponse;
 import com.computenexus.dto.ReferenceQuoteRequest;
 import com.computenexus.dto.ReferenceQuoteResponse;
 import com.computenexus.service.AdminAccessGuard;
 import com.computenexus.service.OfferConfigurationService;
 import com.computenexus.service.OfferEntryStatusService;
+import com.computenexus.service.OfferQueryService;
 import com.computenexus.service.QuoteRegistrationResult;
 import com.computenexus.service.ReferenceQuoteRegistrationService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -51,14 +56,18 @@ public class AdminOfferController {
 
     private final OfferEntryStatusService offerEntryStatusService;
 
+    private final OfferQueryService offerQueryService;
+
     public AdminOfferController(AdminAccessGuard adminAccessGuard,
                                 OfferConfigurationService offerConfigurationService,
                                 ReferenceQuoteRegistrationService referenceQuoteRegistrationService,
-                                OfferEntryStatusService offerEntryStatusService) {
+                                OfferEntryStatusService offerEntryStatusService,
+                                OfferQueryService offerQueryService) {
         this.adminAccessGuard = adminAccessGuard;
         this.offerConfigurationService = offerConfigurationService;
         this.referenceQuoteRegistrationService = referenceQuoteRegistrationService;
         this.offerEntryStatusService = offerEntryStatusService;
+        this.offerQueryService = offerQueryService;
     }
 
     /**
@@ -127,6 +136,18 @@ public class AdminOfferController {
         try {
             adminAccessGuard.requireAdmin(httpRequest);
             return ResponseEntity.ok(Result.success(offerEntryStatusService.update(offerId, request)));
+        } catch (BizException e) {
+            return failure(e);
+        }
+    }
+
+    @GetMapping("/{offerId}/quotes")
+    public ResponseEntity<Result<PageResponse<OfferQuoteView>>> listStoredQuotes(
+            @PathVariable String offerId, @RequestParam(required = false) String page,
+            @RequestParam(required = false) String pageSize, HttpServletRequest request) {
+        try {
+            adminAccessGuard.requireAdmin(request);
+            return ResponseEntity.ok(Result.success(offerQueryService.listStoredOfferQuotes(offerId, page, pageSize)));
         } catch (BizException e) {
             return failure(e);
         }

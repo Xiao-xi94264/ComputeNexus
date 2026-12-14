@@ -38,6 +38,7 @@ public record BudgetTransactionListItem(long transactionId,
                                         Long expenseCorrectionId,
                                         BudgetObject budgetObject,
                                         BudgetChangeType changeType,
+                                        String currency,
                                         BigDecimal amountBefore,
                                         BigDecimal amountAfter,
                                         Instant recordedAt) {
@@ -46,6 +47,6 @@ public record BudgetTransactionListItem(long transactionId,
                 transaction.getTeamId(), transaction.getProjectId(), transaction.getComputeApplicationId(),
                 transaction.getExpenseId(), transaction.getExpenseCorrectionId(),
                 transaction.getBudgetObject(), transaction.getChangeType(),
-                transaction.getAmountBefore(), transaction.getAmountAfter(), transaction.getRecordedAt());
+                transaction.getCurrency(), transaction.getAmountBefore(), transaction.getAmountAfter(), transaction.getRecordedAt());
     }
 }

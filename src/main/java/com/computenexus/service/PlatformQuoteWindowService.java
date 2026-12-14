@@ -2,7 +2,6 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.ErrorCode;
-import com.computenexus.domain.Platform;
 import com.computenexus.dto.QuoteWindowUpdateRequest;
 import com.computenexus.dto.QuoteWindowUpdateResponse;
 import com.computenexus.mapper.PlatformRepository;
@@ -47,13 +46,11 @@ public class PlatformQuoteWindowService {
         long platformId = parsePlatformId(rawPlatformId);
         int quoteValidityHours = requireQuoteValidityHours(request);
 
-        Platform platform = platformRepository.findById(platformId)
-                .orElseThrow(() -> new BizException(ErrorCode.PLATFORM_NOT_FOUND, PLATFORM_NOT_FOUND_MESSAGE));
-
-        // 只改平台口径：已登记报价的到期时间已在各自登记时算定，这里不触碰。
-        platform.setQuoteValidityHours(quoteValidityHours);
-        Platform saved = platformRepository.save(platform);
-        return new QuoteWindowUpdateResponse(saved.getId(), saved.getQuoteValidityHours(),
+        platformRepository.updateQuoteValidityHours(platformId, quoteValidityHours);
+        if (!platformRepository.existsById(platformId)) {
+            throw new BizException(ErrorCode.PLATFORM_NOT_FOUND, PLATFORM_NOT_FOUND_MESSAGE);
+        }
+        return new QuoteWindowUpdateResponse(platformId, quoteValidityHours,
                 QuoteWindowUpdateResponse.APPLIES_TO_SUBSEQUENT_QUOTES);
     }
 

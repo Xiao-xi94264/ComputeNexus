@@ -88,7 +88,7 @@ public class ApplicationQuoteRecheckService {
             throw quoteUpdateRequired(QUOTE_EXPIRED_MESSAGE);
         }
 
-        Offer offer = offerQueryService.getPublicOffer(Long.toString(snapshot.getOfferId()));
+        Offer offer = offerQueryService.getStoredOffer(snapshot.getOfferId());
         ReferenceQuote latestQuote = offer.getLatestQuote();
         if (latestQuote == null || !application.getCurrency().equals(latestQuote.getCurrency())) {
             throw quoteUpdateRequired(QUOTE_CURRENCY_MESSAGE);

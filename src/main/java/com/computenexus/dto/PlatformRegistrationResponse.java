@@ -9,5 +9,5 @@ package com.computenexus.dto;
 public record PlatformRegistrationResponse(long platformId,
                                            String name,
                                            String sourceUrl,
-                                           int quoteValidityHours) {
+                                           int quoteValidityHours, boolean mainlandChinaVerified) {
 }

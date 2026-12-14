@@ -495,6 +495,7 @@ class OfferEntryStatusTest {
     private long createPlatform(String sessionId) throws Exception {
         Map<String, Object> body = new HashMap<>();
         body.put("name", PLATFORM_NAME);
+        body.put("mainlandChinaVerified", true);
         body.put("sourceUrl", PLATFORM_SOURCE);
         HttpResponse<String> response = post(PLATFORMS_PATH, body, sessionId);
         assertThat(response.statusCode()).as("准备数据应登记平台成功").isEqualTo(201);

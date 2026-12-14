@@ -14,6 +14,17 @@ public class PlatformRegistrationRequest {
 
     private Integer quoteValidityHours;
 
+    /** 管理员已核验平台面向中国大陆提供服务且以人民币计价。 */
+    private Boolean mainlandChinaVerified;
+
+    public Boolean getMainlandChinaVerified() {
+        return mainlandChinaVerified;
+    }
+
+    public void setMainlandChinaVerified(Boolean mainlandChinaVerified) {
+        this.mainlandChinaVerified = mainlandChinaVerified;
+    }
+
     public PlatformRegistrationRequest() {
     }
 

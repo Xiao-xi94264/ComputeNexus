@@ -21,6 +21,16 @@ public class Platform {
     /** 报价有效期（小时）：该平台随后登记的报价按此值计算到期时间。 */
     private int quoteValidityHours;
 
+    private boolean mainlandChinaVerified;
+
+    public boolean isMainlandChinaVerified() {
+        return mainlandChinaVerified;
+    }
+
+    public void setMainlandChinaVerified(boolean mainlandChinaVerified) {
+        this.mainlandChinaVerified = mainlandChinaVerified;
+    }
+
     public Platform() {
     }
 

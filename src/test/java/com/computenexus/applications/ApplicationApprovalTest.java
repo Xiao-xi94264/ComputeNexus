@@ -368,8 +368,8 @@ class ApplicationApprovalTest {
         int seq = ++offerSequence;
         String platformSource = "https://approval-platform.example/seq-" + seq;
         jdbcTemplate.update("""
-                INSERT INTO platform (name, source_url, quote_validity_hours)
-                VALUES ('批准平台', ?, 24)
+                INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified)
+                VALUES ('批准平台', ?, 24, TRUE)
                 """, platformSource);
         Long platformId = jdbcTemplate.queryForObject(
                 "SELECT id FROM platform WHERE source_url = ?", Long.class, platformSource);

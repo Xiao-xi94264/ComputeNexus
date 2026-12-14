@@ -244,6 +244,7 @@ class PlatformQuoteWindowTest {
     private long createPlatform(String sessionId, int quoteValidityHours) throws Exception {
         Map<String, Object> body = new HashMap<>();
         body.put("name", PLATFORM_NAME);
+        body.put("mainlandChinaVerified", true);
         body.put("sourceUrl", PLATFORM_SOURCE);
         body.put("quoteValidityHours", quoteValidityHours);
         HttpResponse<String> response = post(PLATFORMS_PATH, body, sessionId);

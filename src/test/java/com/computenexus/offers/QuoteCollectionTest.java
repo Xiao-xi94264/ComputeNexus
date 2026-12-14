@@ -374,6 +374,7 @@ class QuoteCollectionTest {
             throws Exception {
         Map<String, Object> body = new HashMap<>();
         body.put("name", name);
+        body.put("mainlandChinaVerified", true);
         body.put("sourceUrl", sourceUrl);
         if (quoteValidityHours != null) {
             body.put("quoteValidityHours", quoteValidityHours);

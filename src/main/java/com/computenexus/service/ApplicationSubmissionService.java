@@ -2,6 +2,7 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.ClockProvider;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.ApplicationSnapshot;
 import com.computenexus.domain.ComputeApplication;
@@ -136,6 +137,7 @@ public class ApplicationSubmissionService {
             throw new BizException(ErrorCode.BUDGET_NOT_FOUND, BUDGET_NOT_FOUND_MESSAGE);
         }
 
+        DomesticCurrency.requireCny(teamBudget.getCurrency(), ErrorCode.CURRENCY_MISMATCH);
         ApplicationProposal proposal = proposalAssembler.resolve(input, teamBudget.getCurrency());
 
         Instant now = clockProvider.now();

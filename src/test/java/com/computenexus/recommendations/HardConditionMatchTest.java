@@ -160,7 +160,7 @@ class HardConditionMatchTest {
                 "CONFIRMED_AVAILABLE");
         OfferRow fewerCards = fixtures.insertOffer(1, "5.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
-        OfferRow otherCurrency = fixtures.insertOffer(2, "1.00", "5.00", "5.00", "USD", fixtures.validQuote(),
+        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "USD", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
         fixtures.insertOffer(2, "1.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(),
                 "CONFIRMED_AVAILABLE");
@@ -173,9 +173,9 @@ class HardConditionMatchTest {
         JsonNode data = dataOf(response);
         assertThat(data.path("status").asText()).isEqualTo("NO_MATCH");
         assertThat(data.path("recommendationResults")).isEmpty();
-        assertThat(data.path("noMatchReasons")).hasSize(4);
+        assertThat(data.path("noMatchReasons")).hasSize(3);
         JsonNode alternatives = data.path("alternatives");
-        assertThat(alternatives).hasSize(3);
+        assertThat(alternatives).hasSize(2);
         assertThat(alternatives.get(0).path("offerId").asLong()).isEqualTo(overBudget.id());
         assertThat(alternatives.get(0).path("status").asText()).isEqualTo("ALTERNATIVE");
         JsonNode amountGaps = alternatives.get(0).path("unmetConditions");
@@ -189,13 +189,9 @@ class HardConditionMatchTest {
         assertThat(cardGap.path("field").asText()).isEqualTo("gpuCount");
         assertThat(cardGap.path("expected").asInt()).isEqualTo(2);
         assertThat(cardGap.path("actual").asInt()).isEqualTo(1);
-        assertThat(alternatives.get(2).path("offerId").asLong()).isEqualTo(otherCurrency.id());
-        JsonNode currencyGap = alternatives.get(2).path("unmetConditions").get(0);
-        assertThat(currencyGap.path("reason").asText()).isEqualTo("CURRENCY_MISMATCH");
-        assertThat(currencyGap.has("difference")).isFalse();
 
         long requestId = data.path("requestId").asLong();
-        assertThat(resultCount(requestId)).isEqualTo(3);
+        assertThat(resultCount(requestId)).isEqualTo(2);
         JsonNode readBack = dataOf(get(PATH + "/" + requestId, session));
         assertThat(readBack.path("alternatives")).isEqualTo(alternatives);
         assertThat(readBack.path("noMatchReasons")).isEqualTo(data.path("noMatchReasons"));

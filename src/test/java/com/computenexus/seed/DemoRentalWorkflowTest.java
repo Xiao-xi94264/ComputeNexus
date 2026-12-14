@@ -1,16 +1,13 @@
 package com.computenexus.seed;
 
-import com.computenexus.common.ClockProvider;
 import com.computenexus.service.FoundationSeedService;
 import com.computenexus.service.QuoteCollectionResult;
 import com.computenexus.service.QuoteCollectionService;
-import com.computenexus.service.RunpodH100Collector;
 import com.computenexus.support.AccountSessionFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -57,8 +54,6 @@ class DemoRentalWorkflowTest {
     private FoundationSeedService seed;
     @Autowired
     private QuoteCollectionService collection;
-    @Autowired
-    private ClockProvider clockProvider;
 
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
     private String admin;
@@ -71,13 +66,14 @@ class DemoRentalWorkflowTest {
 
     @Test
     void runsRentalWorkflowWithIndependentLocalData() throws Exception {
+        assertThat(get("/offers", null).path("items")).isEmpty();
         Instant verifiedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
         long model = gpuModel("https://gpu.example/h100");
         long firstPlatform = platform("本地测试平台一", LOCAL_SOURCE);
         long secondPlatform = platform("本地测试平台二", "https://second.example/quote");
         long first = createOffer(firstPlatform, model, LOCAL_SOURCE, LOCAL_ENTRY);
         var run = collection.collect(target -> new QuoteCollectionResult(target.offerId(), LOCAL_SOURCE,
-                verifiedAt, "USD", "PER_GPU_HOUR", new BigDecimal("4.00"), null, null, BigDecimal.ZERO), first);
+                verifiedAt, "CNY", "PER_GPU_HOUR", new BigDecimal("4.00"), null, null, BigDecimal.ZERO), first);
         assertCollected(first, run.collectionRunId(), "本地测试平台一", LOCAL_SOURCE, verifiedAt, "4.00");
 
         long second = importOffers(csvRow(secondPlatform, model, "本地测试配置", "https://second.example/quote",
@@ -94,61 +90,118 @@ class DemoRentalWorkflowTest {
                 Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", LOCAL_SOURCE)), 200);
         data(send("PUT", "/admin/offers/" + second + "/entry-status", admin,
                 Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", "https://second.example/quote")), 200);
+        JsonNode list = get("/offers", null);
+        assertThat(list.path("totalItems").asLong()).isEqualTo(2);
+        JsonNode detail = get("/offers/" + first, null);
+        assertThat(detail.path("sourceUrl").asText()).isEqualTo(LOCAL_SOURCE);
+        assertThat(detail.path("rentalEntryUrl").asText()).isEqualTo(LOCAL_ENTRY);
+
+        long incomplete = createOffer(firstPlatform, model, LOCAL_SOURCE + "-incomplete", LOCAL_ENTRY);
+        Map<String, Object> quote = Map.of("sourceUrl", LOCAL_SOURCE + "-quote", "verifiedAt", verifiedAt.toString(),
+                "currency", "USD", "billingMode", "PER_GPU_HOUR", "unitPrice", 3);
+        var invalid = send("POST", "/admin/offers/" + incomplete + "/quotes", admin, quote);
+        assertThat(invalid.statusCode()).isEqualTo(422);
+        assertThat(json.readTree(invalid.body()).path("code").asText()).isEqualTo("INVALID_QUOTE");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> collection.collect(
+                target -> new QuoteCollectionResult(target.offerId(), LOCAL_SOURCE, verifiedAt, "USD",
+                        "PER_GPU_HOUR", new BigDecimal("3"), null, null, null), incomplete))
+                .isInstanceOfSatisfying(com.computenexus.common.BizException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(com.computenexus.common.ErrorCode.INVALID_QUOTE));
+        var cnyQuote = new java.util.HashMap<>(quote);
+        cnyQuote.put("currency", " cny ");
+        post("/admin/offers/" + incomplete + "/quotes", admin, cnyQuote, 201);
+        data(send("PUT", "/admin/offers/" + incomplete + "/entry-status", admin,
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", LOCAL_SOURCE)), 200);
+        JsonNode incompleteComparison = post("/offer-comparisons", null,
+                Map.of("offerIds", List.of(incomplete, first), "durationHours", 10,
+                        "budgetAmount", 100, "budgetCurrency", "CNY"), 200);
+        JsonNode incompleteOffer = incompleteComparison.path("offers").get(0);
+        assertThat(incompleteOffer.path("rentalEntryUrl").asText()).isEqualTo(LOCAL_ENTRY);
+        assertThat(incompleteOffer.path("cost").path("pendingItems").get(0).asText()).isEqualTo("必收项");
+        assertThat(incompleteOffer.has("withinBudget")).isFalse();
+        money(incompleteOffer.path("cost"), "knownCost", "30");
+        assertThat(incompleteComparison.path("priceRankings").get(0).path("entries")).hasSize(1);
         verifyBusinessWorkflow(first, verifiedAt);
     }
 
     @Test
-    void replaysVerifiedCsvWithoutExternalCalls() throws Exception {
-        JsonNode imported = importVerifiedBackup();
-        assertBackupQuote(imported.get(0).path("offerId").asLong(), RUNPOD, "4.39");
-        assertBackupQuote(imported.get(1).path("offerId").asLong(), LAMBDA, "4.89");
-    }
-
-    private void assertBackupQuote(long offer, String source, String rate) throws Exception {
-        JsonNode quote = get("/offers/" + offer + "/quotes", null).path("items").get(0);
-        assertThat(quote.path("sourceUrl").asText()).isEqualTo(source);
-        assertThat(quote.path("verifiedAt").asText()).isEqualTo("2026-12-14T10:48:44Z");
-        money(quote, "unitPrice", rate);
-    }
-
-    private JsonNode importVerifiedBackup() throws Exception {
-        assertThat(gpuModel("https://www.nvidia.com/en-us/data-center/h100/")).isEqualTo(1);
-        assertThat(platform("Runpod", RUNPOD)).isEqualTo(1);
-        assertThat(platform("Lambda", LAMBDA)).isEqualTo(2);
+    void keepsLegacyUsdOffersOutOfPublicUseAndRetainsAdminHistory() throws Exception {
+        long model = gpuModel("https://gpu.example/h100");
+        long runpod = post("/admin/platforms", admin, Map.of("name", "Runpod", "sourceUrl", RUNPOD), 201)
+                .path("platformId").asLong();
+        post("/admin/platforms", admin, Map.of("name", "Lambda", "sourceUrl", LAMBDA), 201);
         var resource = new ClassPathResource("team-rental-history-06/verified-quotes.csv");
-        JsonNode imported = importCsv(resource.getContentAsString(StandardCharsets.UTF_8));
-        assertThat(imported).hasSize(2);
-        return imported;
+        assertThat(importCsv(resource.getContentAsString(StandardCharsets.UTF_8))).hasSize(2).allSatisfy(row -> {
+            assertThat(row.path("status").asText()).isEqualTo("REJECTED");
+            assertThat(row.path("errorCode").asText()).isEqualTo("INVALID_QUOTE");
+        });
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM offer", Long.class)).isZero();
+
+        long offer = createOffer(runpod, model, RUNPOD, RUNPOD_ENTRY);
+        Instant verifiedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
+        db.update("""
+                INSERT INTO reference_quote (offer_id, source_url, currency, billing_mode, unit_price,
+                                             mandatory_fee, verified_at, expires_at)
+                VALUES (?, ?, 'USD', 'PER_GPU_HOUR', 4.39, 0, ?, ?)
+                """, offer, RUNPOD, java.sql.Timestamp.from(verifiedAt),
+                java.sql.Timestamp.from(verifiedAt.plusSeconds(3600)));
+        data(send("PUT", "/admin/offers/" + offer + "/entry-status", admin,
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", RUNPOD)), 200);
+        assertThat(get("/offers", null).path("totalItems").asLong()).isZero();
+        for (String suffix : List.of("", "/quotes", "/rental-entry")) {
+            assertThat(send("GET", "/offers/" + offer + suffix, null, null).statusCode()).isEqualTo(404);
+        }
+
+        String member = login(FoundationSeedService.DEMO_MEMBER_USERNAME);
+        assertThat(send("GET", "/admin/offers/" + offer + "/quotes", member, null).statusCode()).isEqualTo(403);
+        JsonNode oldQuote = get("/admin/offers/" + offer + "/quotes", admin).path("items").get(0);
+        assertThat(oldQuote.path("currency").asText()).isEqualTo("USD");
+        assertThat(oldQuote.path("sourceUrl").asText()).isEqualTo(RUNPOD);
+        money(oldQuote, "unitPrice", "4.39");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> collection.collect(target -> {
+            throw new AssertionError("未核验平台不应实际采集");
+        }, offer)).isInstanceOf(com.computenexus.common.BizException.class);
+        assertThat(get("/admin/collection-runs", admin).path("items")).isEmpty();
     }
 
     @Test
-    @EnabledIfSystemProperty(named = "computenexus.demo.live", matches = "true")
-    void comparesRealPublicQuotesAndTracesRunpodCollection() throws Exception {
-        JsonNode imported = importVerifiedBackup();
-        long runpod = imported.get(0).path("offerId").asLong();
-        long lambda = imported.get(1).path("offerId").asLong();
-        String lambdaVerifiedAt = get("/offers/" + lambda + "/quotes", null).path("items").get(0)
-                .path("verifiedAt").asText();
+    void publishesAndWithdrawsOnlyExplicitlyVerifiedMainlandPlatforms() throws Exception {
+        long model = gpuModel("https://gpu.example/h100");
+        long platform = post("/admin/platforms", admin, Map.of("name", "待核验模拟平台", "sourceUrl", LOCAL_SOURCE),
+                201).path("platformId").asLong();
+        long offer = createOffer(platform, model, LOCAL_SOURCE, LOCAL_ENTRY);
+        Instant verifiedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
+        post("/admin/offers/" + offer + "/quotes", admin, Map.of("sourceUrl", LOCAL_SOURCE,
+                "verifiedAt", verifiedAt.toString(), "currency", "CNY", "billingMode", "PER_GPU_HOUR",
+                "unitPrice", 4, "mandatoryFee", 0), 201);
+        data(send("PUT", "/admin/offers/" + offer + "/entry-status", admin,
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", LOCAL_SOURCE)), 200);
 
-        var outcome = collection.collect(new RunpodH100Collector(json, clockProvider), runpod);
-        Instant verifiedAt = outcome.quote().getVerifiedAt();
-        String rate = outcome.quote().getUnitPrice().toPlainString();
-        assertCollected(runpod, outcome.collectionRunId(), "Runpod", RUNPOD, verifiedAt, rate);
+        String member = login(FoundationSeedService.DEMO_MEMBER_USERNAME);
+        var selection = Map.of("content", "单卡演示", "rentalDurationHours", 10, "budgetAmount", 100,
+                "currency", "CNY");
+        assertThat(post("/recommendation-requests", member, selection, 201).path("status").asText())
+                .isEqualTo("NO_MATCH");
+        String review = "/admin/platforms/" + platform + "/mainland-china-status";
+        assertThat(send("PUT", review, member, Map.of("mainlandChinaVerified", true)).statusCode()).isEqualTo(403);
+        assertThat(get("/offers", null).path("totalItems").asLong()).isZero();
 
-        data(send("PUT", "/admin/offers/" + runpod + "/entry-status", admin,
-                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", RUNPOD)), 200);
-        assertRedirect(runpod, null, RUNPOD_ENTRY);
+        assertThat(data(send("PUT", review, admin, Map.of("mainlandChinaVerified", true)), 200)
+                .path("mainlandChinaVerified").asBoolean()).isTrue();
+        data(send("PUT", "/admin/platforms/" + platform + "/quote-window", admin,
+                Map.of("quoteValidityHours", 48)), 200);
+        assertRedirect(offer, member, LOCAL_ENTRY);
+        JsonNode matched = post("/recommendation-requests", member, selection, 201);
+        JsonNode result = matched.path("recommendationResults").get(0);
+        assertThat(result.path("offerId").asLong()).isEqualTo(offer);
+        assertThat(result.path("rentalEntryUrl").asText()).isEqualTo(LOCAL_ENTRY);
 
-        JsonNode comparison = compare(runpod, lambda);
-        JsonNode offers = comparison.path("offers");
-        assertThat(offers).hasSize(2);
-        assertPublicComputeCost(offers.get(0), "Runpod", rate, verifiedAt.toString());
-        assertPublicComputeCost(offers.get(1), "Lambda", "4.89", lambdaVerifiedAt);
-        assertThat(comparison.path("priceRankings").isArray()).isTrue();
-        assertThat(comparison.path("priceRankings")).isEmpty();
-        System.out.printf("Runpod collectionRunId=%d offerId=%d quoteId=%d verifiedAt=%s rate=%s; "
-                        + "Lambda offerId=%d verifiedAt=%s%n", outcome.collectionRunId(), runpod,
-                outcome.quote().getId(), verifiedAt, rate, lambda, lambdaVerifiedAt);
+        data(send("PUT", review, admin, Map.of("mainlandChinaVerified", false)), 200);
+        assertThat(get("/offers", null).path("totalItems").asLong()).isZero();
+        JsonNode saved = get("/recommendation-requests/" + matched.path("requestId").asLong(), member)
+                .path("recommendationResults").get(0);
+        assertThat(saved.path("currency").asText()).isEqualTo("CNY");
+        assertThat(saved.has("rentalEntryUrl")).isFalse();
     }
 
     private void verifyBusinessWorkflow(long offer, Instant verifiedAt) throws Exception {
@@ -160,8 +213,28 @@ class DemoRentalWorkflowTest {
         long projectId = db.queryForObject("SELECT id FROM project WHERE team_id = ? AND name = ?", Long.class,
                 teamId, FoundationSeedService.DEMO_PROJECT_NAMES.get(1));
         String team = "/teams/" + teamId;
-        data(send("PUT", team + "/budget", owner, Map.of("totalBudget", 200, "currency", "USD")), 200);
-        data(send("PUT", team + "/projects/" + projectId + "/budget", owner, Map.of("projectLimit", 200)), 200);
+        String projectBudgetPath = team + "/projects/" + projectId + "/budget";
+        long oldProject = db.queryForObject("SELECT id FROM project WHERE team_id = ? AND name = ?", Long.class,
+                teamId, FoundationSeedService.DEMO_PROJECT_NAMES.get(0));
+        db.update("""
+                INSERT INTO project_budget (team_id, project_id, project_limit, confirmed_expense, occupied_budget)
+                VALUES (?, ?, 50, 0, 0)
+                """, teamId, oldProject);
+        JsonNode oldBudget = get(team + "/projects/" + oldProject + "/budget", owner);
+        assertThat(oldBudget.has("currency")).isFalse();
+        money(oldBudget, "projectLimit", "50");
+        assertThat(data(send("PUT", projectBudgetPath, owner, Map.of("projectLimit", 200)), 200)
+                .path("currency").asText()).isEqualTo("CNY");
+        assertThat(get(projectBudgetPath, owner).path("currency").asText()).isEqualTo("CNY");
+
+        var rejectedBudget = send("PUT", team + "/budget", owner, Map.of("totalBudget", 200, "currency", "USD"));
+        assertThat(rejectedBudget.statusCode()).isEqualTo(409);
+        assertThat(json.readTree(rejectedBudget.body()).path("code").asText()).isEqualTo("CURRENCY_MISMATCH");
+        JsonNode budget = data(send("PUT", team + "/budget", owner,
+                Map.of("totalBudget", 200, "currency", "cny")), 200);
+        assertThat(budget.path("currency").asText()).isEqualTo("CNY");
+        assertThat(data(send("PUT", projectBudgetPath, owner, Map.of("projectLimit", 200)), 200)
+                .path("currency").asText()).isEqualTo("CNY");
 
         JsonNode added = post(team + "/members", owner,
                 Map.of("username", FoundationSeedService.DEMO_UNJOINED_USERNAME), 201);
@@ -169,7 +242,7 @@ class DemoRentalWorkflowTest {
         assertThat(added.path("username").asText()).isEqualTo(FoundationSeedService.DEMO_UNJOINED_USERNAME);
 
         JsonNode selection = post("/recommendation-requests", member, Map.of("content", "单卡 H100 演示选型",
-                "rentalDurationHours", 10, "budgetAmount", 100, "currency", "USD",
+                "rentalDurationHours", 10, "budgetAmount", 100, "currency", "CNY",
                 "mustSatisfyConditions", Map.of("gpuCount", 1),
                 "sortPreferences", List.of(Map.of("type", "LOWEST_TOTAL_COST"))), 201);
         assertThat(selection.path("status").asText()).isEqualTo("MATCHED");
@@ -187,22 +260,26 @@ class DemoRentalWorkflowTest {
         JsonNode expense = post(applicationPath + "/expense", member, Map.of(
                 "items", List.of(Map.of("name", "模拟业务数据：算力费用", "amount", "75")),
                 "evidences", List.of(Map.of("evidenceUrl", RECEIPT))), 201);
+        assertThat(expense.path("currency").asText()).isEqualTo("CNY");
         assertThat(expense.path("simulatedBusinessData").asBoolean()).isTrue();
         long expenseId = expense.path("expenseId").asLong();
         String settlementOperation = "demo-rental-06-settle";
         JsonNode confirmation = post("/expenses/" + expenseId + "/confirmation", owner,
                 Map.of("operationNumber", settlementOperation), 200);
+        assertThat(confirmation.path("currency").asText()).isEqualTo("CNY");
         money(confirmation, "confirmedAmount", "75");
         money(confirmation, "releasedAmount", "25");
 
         String newerSource = "https://first.example/quote-updated";
         Instant newerVerification = verifiedAt.plusSeconds(30);
         post("/admin/offers/" + selected + "/quotes", admin, Map.of("sourceUrl", newerSource,
-                "verifiedAt", newerVerification.toString(), "currency", "USD", "billingMode", "PER_GPU_HOUR",
+                "verifiedAt", newerVerification.toString(), "currency", "CNY", "billingMode", "PER_GPU_HOUR",
                 "unitPrice", 6, "mandatoryFee", 0), 201);
 
         String history = team + "/rental-history";
         JsonNode detail = get(history + "/" + application, owner);
+        assertThat(detail.path("currency").asText()).isEqualTo("CNY");
+        assertThat(detail.path("snapshot").path("currency").asText()).isEqualTo("CNY");
         assertThat(detail.path("status").asText()).isEqualTo("SETTLED");
         assertThat(detail.path("simulatedBusinessData").asBoolean()).isTrue();
         money(detail, "approvedAmount", "100");
@@ -258,22 +335,10 @@ class DemoRentalWorkflowTest {
             } else {
                 assertThat(row.has("expenseId")).isFalse();
             }
+            assertThat(row.path("currency").asText()).isEqualTo("CNY");
             money(row, "amountBefore", before);
             money(row, "amountAfter", after);
         });
-    }
-
-    private void assertPublicComputeCost(JsonNode offer, String platform, String rate, String verifiedAt) {
-        assertThat(offer.path("platformName").asText()).isEqualTo(platform);
-        assertThat(offer.path("gpuModelName").asText()).isEqualTo(MODEL);
-        assertThat(offer.path("gpuCount").asInt()).isEqualTo(1);
-        JsonNode cost = offer.path("cost");
-        assertThat(cost.path("quoteStatus").asText()).isEqualTo("VALID");
-        assertThat(cost.path("currency").asText()).isEqualTo("USD");
-        assertThat(cost.path("verifiedAt").asText()).isEqualTo(verifiedAt);
-        assertThat(cost.path("pendingItems").get(0).asText()).isEqualTo("必收项");
-        money(cost, "knownCost", new BigDecimal(rate).multiply(BigDecimal.TEN).toPlainString());
-        assertThat(cost.has("estimatedTotalCost")).isFalse();
     }
 
     private void assertCollected(long offer, long runId, String platform, String source, Instant verifiedAt,
@@ -315,29 +380,28 @@ class DemoRentalWorkflowTest {
     }
 
     private long platform(String name, String source) throws Exception {
-        return post("/admin/platforms", admin, Map.of("name", name, "sourceUrl", source), 201)
+        return post("/admin/platforms", admin, Map.of("name", name, "sourceUrl", source,
+                "mainlandChinaVerified", true), 201)
                 .path("platformId").asLong();
     }
 
     private String csvRow(long platform, long gpu, String config, String source, String entry, Instant verified,
                           String rate, String mandatoryFee) {
         return String.join(",", Long.toString(platform), Long.toString(gpu), "1", config, source, entry, source,
-                verified.toString(), "USD", "PER_GPU_HOUR", rate, "", "", mandatoryFee);
+                verified.toString(), "CNY", "PER_GPU_HOUR", rate, "", "", mandatoryFee);
     }
 
     private JsonNode importOffers(String row) throws Exception {
-        return importCsv(CSV_HEADER + "\n" + row + "\n");
+        JsonNode items = importCsv(CSV_HEADER + "\n" + row + "\n");
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).path("status").asText()).isEqualTo("REGISTERED");
+        return items;
     }
 
     private JsonNode importCsv(String csv) throws Exception {
         var request = request("/admin/offer-imports", admin).header("Content-Type", "text/csv; charset=UTF-8")
                 .POST(HttpRequest.BodyPublishers.ofString(csv)).build();
-        JsonNode items = data(http.send(request, HttpResponse.BodyHandlers.ofString()), 200).path("items");
-        assertThat(items).isNotEmpty().allSatisfy(item -> {
-            assertThat(item.path("status").asText()).isEqualTo("REGISTERED");
-            assertThat(item.path("offerId").asLong()).isPositive();
-        });
-        return items;
+        return data(http.send(request, HttpResponse.BodyHandlers.ofString()), 200).path("items");
     }
 
     private String login(String username) throws Exception {

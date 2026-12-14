@@ -440,8 +440,8 @@ class ApplicationAccessTest {
      */
     private long insertOffer() {
         jdbcTemplate.update("""
-                INSERT INTO platform (name, source_url, quote_validity_hours)
-                VALUES ('申请平台', 'https://application-platform.example', 24)
+                INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified)
+                VALUES ('申请平台', 'https://application-platform.example', 24, TRUE)
                 """);
         Long platformId = jdbcTemplate.queryForObject(
                 "SELECT id FROM platform WHERE source_url = 'https://application-platform.example'", Long.class);

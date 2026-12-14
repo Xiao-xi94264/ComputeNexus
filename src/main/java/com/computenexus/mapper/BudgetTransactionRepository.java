@@ -26,9 +26,12 @@ import java.util.List;
 public class BudgetTransactionRepository {
 
     private static final String SELECT_COLUMNS = """
-            SELECT id, operation_no, team_id, project_id, compute_application_id, expense_id, expense_correction_id,
-                   budget_object, change_type, amount_before, amount_after, recorded_at
-            FROM budget_transaction
+            SELECT t.id, t.operation_no, t.team_id, t.project_id, t.compute_application_id,
+                   t.expense_id, t.expense_correction_id, t.budget_object, t.change_type,
+                   t.amount_before, t.amount_after, t.recorded_at, COALESCE(a.currency, b.currency) AS currency
+            FROM budget_transaction t
+            LEFT JOIN compute_application a ON a.id = t.compute_application_id
+            LEFT JOIN team_budget b ON b.team_id = t.team_id
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -84,7 +87,7 @@ public class BudgetTransactionRepository {
         MapSqlParameterSource params = new MapSqlParameterSource();
         StringBuilder sql = new StringBuilder(SELECT_COLUMNS)
                 .append(filterClause(teamId, projectId, computeApplicationId, params))
-                .append(" ORDER BY recorded_at DESC, id DESC LIMIT :limit OFFSET :offset");
+                .append(" ORDER BY t.recorded_at DESC, t.id DESC LIMIT :limit OFFSET :offset");
         params.addValue("limit", limit);
         params.addValue("offset", offset);
         return jdbcTemplate.query(sql.toString(), params, this::mapTransaction);
@@ -95,7 +98,7 @@ public class BudgetTransactionRepository {
      */
     public long countTeamTransactions(long teamId, Long projectId, Long computeApplicationId) {
         MapSqlParameterSource params = new MapSqlParameterSource();
-        String sql = "SELECT COUNT(*) FROM budget_transaction"
+        String sql = "SELECT COUNT(*) FROM budget_transaction t"
                 + filterClause(teamId, projectId, computeApplicationId, params);
         Long total = jdbcTemplate.queryForObject(sql, params, Long.class);
         return total == null ? 0L : total;
@@ -110,8 +113,8 @@ public class BudgetTransactionRepository {
      */
     public List<BudgetTransaction> findByComputeApplicationId(long teamId, long computeApplicationId) {
         return jdbcTemplate.query(SELECT_COLUMNS
-                        + " WHERE team_id = :teamId AND compute_application_id = :computeApplicationId"
-                        + " ORDER BY recorded_at, id",
+                        + " WHERE t.team_id = :teamId AND t.compute_application_id = :computeApplicationId"
+                        + " ORDER BY t.recorded_at, t.id",
                 new MapSqlParameterSource()
                         .addValue("teamId", teamId)
                         .addValue("computeApplicationId", computeApplicationId),
@@ -125,20 +128,20 @@ public class BudgetTransactionRepository {
      * 费用确认按同一操作编号重放原结果时用它取回原始流水关联，不重新写入。
      */
     public List<BudgetTransaction> findByOperationNumber(String operationNumber) {
-        return jdbcTemplate.query(SELECT_COLUMNS + " WHERE operation_no = :operationNumber ORDER BY id",
+        return jdbcTemplate.query(SELECT_COLUMNS + " WHERE t.operation_no = :operationNumber ORDER BY t.id",
                 new MapSqlParameterSource("operationNumber", operationNumber), this::mapTransaction);
     }
 
     private String filterClause(long teamId, Long projectId, Long computeApplicationId,
                                 MapSqlParameterSource params) {
-        StringBuilder clause = new StringBuilder(" WHERE team_id = :teamId");
+        StringBuilder clause = new StringBuilder(" WHERE t.team_id = :teamId");
         params.addValue("teamId", teamId);
         if (projectId != null) {
-            clause.append(" AND project_id = :projectId");
+            clause.append(" AND t.project_id = :projectId");
             params.addValue("projectId", projectId);
         }
         if (computeApplicationId != null) {
-            clause.append(" AND compute_application_id = :computeApplicationId");
+            clause.append(" AND t.compute_application_id = :computeApplicationId");
             params.addValue("computeApplicationId", computeApplicationId);
         }
         return clause.toString();
@@ -158,6 +161,7 @@ public class BudgetTransactionRepository {
         transaction.setExpenseCorrectionId(rs.wasNull() ? null : expenseCorrectionId);
         transaction.setBudgetObject(BudgetObject.valueOf(rs.getString("budget_object")));
         transaction.setChangeType(BudgetChangeType.valueOf(rs.getString("change_type")));
+        transaction.setCurrency(rs.getString("currency"));
         transaction.setAmountBefore(rs.getBigDecimal("amount_before"));
         transaction.setAmountAfter(rs.getBigDecimal("amount_after"));
         Timestamp recordedAt = rs.getTimestamp("recorded_at");

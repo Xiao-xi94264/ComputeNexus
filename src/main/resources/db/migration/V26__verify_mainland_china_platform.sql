@@ -1,0 +1,1 @@
+ALTER TABLE platform ADD COLUMN mainland_china_verified BOOLEAN NOT NULL DEFAULT FALSE;

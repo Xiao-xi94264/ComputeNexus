@@ -444,10 +444,10 @@ class ApplicationOfferChangeTest {
         assertError(post(changesPath(rentableApplicationId), offerChangeBody(expiredOfferId, "过期报价"),
                 sessions.login(MEMBER_A1_USERNAME)), 409, "QUOTE_UPDATE_REQUIRED");
 
-        // 报价币种与团队固定币种不一致：409 CURRENCY_MISMATCH。
+        // 历史外币方案不可选，返回 404 OFFER_NOT_FOUND。
         long foreignOfferId = insertChangedOffer(HIGHER_UNIT_PRICE, "USD", null);
         assertError(post(changesPath(rentableApplicationId), offerChangeBody(foreignOfferId, "外币报价"),
-                sessions.login(MEMBER_A1_USERNAME)), 409, "CURRENCY_MISMATCH");
+                sessions.login(MEMBER_A1_USERNAME)), 404, "OFFER_NOT_FOUND");
 
         // 方案编号缺失与原因缺失：422 INVALID_INPUT，不落任何记录。
         assertError(post(changesPath(applicationId),
@@ -600,8 +600,8 @@ class ApplicationOfferChangeTest {
                                       String offerSource, String gpuSource, String unitPrice,
                                       String currency, LocalDateTime expiredAt) {
         jdbcTemplate.update("""
-                INSERT INTO platform (name, source_url, quote_validity_hours)
-                VALUES (?, ?, 24)
+                INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified)
+                VALUES (?, ?, 24, TRUE)
                 """, platformName, platformSource);
         Long platformId = jdbcTemplate.queryForObject(
                 "SELECT id FROM platform WHERE source_url = ?", Long.class, platformSource);

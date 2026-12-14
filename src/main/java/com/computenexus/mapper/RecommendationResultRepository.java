@@ -1,5 +1,6 @@
 package com.computenexus.mapper;
 
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.domain.OfferEntryStatus;
 import com.computenexus.domain.RecommendationResult;
 import com.computenexus.domain.RecommendationResultStatus;
@@ -39,12 +40,16 @@ public class RecommendationResultRepository {
             SELECT r.id, r.recommendation_request_id, r.offer_id, r.quote_id, r.estimated_total_cost,
                    r.currency, r.status, r.unmet_conditions, r.pending_items, r.sort_basis,
                    r.assumptions, r.recorded_at,
-                   r.gpu_count, r.configuration, r.gpu_model_name, o.rental_entry_url, o.entry_status
+                   r.gpu_count, r.configuration, r.gpu_model_name, o.entry_status,
+                   CASE WHEN r.currency = :currency AND (%s)
+                        THEN o.rental_entry_url END AS rental_entry_url
             FROM recommendation_result r
             JOIN offer o ON o.id = r.offer_id
+            JOIN platform p ON p.id = o.platform_id
+            %s
             WHERE r.recommendation_request_id = :requestId AND r.revision = :revision
             ORDER BY r.id
-            """;
+            """.formatted(OfferRepository.PUBLIC_ELIGIBILITY, OfferRepository.JOIN_LATEST_QUOTE);
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
@@ -81,7 +86,8 @@ public class RecommendationResultRepository {
      * 按选型需求读取本次筛选结果，按结果编号升序。
      */
     public List<RecommendationResult> findByRequestIdAndRevision(long requestId, int revision) {
-        var params = new MapSqlParameterSource("requestId", requestId).addValue("revision", revision);
+        var params = new MapSqlParameterSource("requestId", requestId).addValue("revision", revision)
+                .addValue("currency", DomesticCurrency.CNY);
         return jdbcTemplate.query(SELECT_BY_REQUEST, params, this::mapResult);
     }
 

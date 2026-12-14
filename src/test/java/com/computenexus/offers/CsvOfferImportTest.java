@@ -388,6 +388,7 @@ class CsvOfferImportTest {
     private long createPlatform(String sessionId, Integer quoteValidityHours) throws Exception {
         Map<String, Object> body = new HashMap<>();
         body.put("name", PLATFORM_NAME);
+        body.put("mainlandChinaVerified", true);
         body.put("sourceUrl", PLATFORM_SOURCE);
         if (quoteValidityHours != null) {
             body.put("quoteValidityHours", quoteValidityHours);

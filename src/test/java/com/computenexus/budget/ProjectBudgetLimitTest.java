@@ -292,7 +292,8 @@ class ProjectBudgetLimitTest {
         assertThat(data.path("confirmedExpense").decimalValue()).isEqualByComparingTo(confirmed);
         assertThat(data.path("occupiedBudget").decimalValue()).isEqualByComparingTo(occupied);
         assertThat(data.path("remainingLimit").decimalValue()).isEqualByComparingTo(remaining);
-        assertThat(data.size()).isEqualTo(4);
+        assertThat(data.size()).isEqualTo(5);
+        assertThat(data.path("currency").asText()).isEqualTo("CNY");
     }
 
     private JsonNode successData(HttpResponse<String> response) throws Exception {

@@ -1,5 +1,6 @@
 package com.computenexus.mapper;
 
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.domain.Offer;
 import com.computenexus.domain.OfferEntryStatus;
 import com.computenexus.domain.ReferenceQuote;
@@ -32,19 +33,26 @@ public class OfferRepository {
                    q.id AS quote_id, q.offer_id AS quote_offer_id, q.source_url AS quote_source_url,
                    q.currency, q.billing_mode, q.unit_price, q.fixed_fee, q.billing_quantity,
                    q.mandatory_fee, q.verified_at, q.expires_at
-            FROM offer o
-            JOIN platform p ON p.id = o.platform_id
-            JOIN gpu_model g ON g.id = o.gpu_model_id
+            """;
+
+    static final String JOIN_LATEST_QUOTE = """
             LEFT JOIN reference_quote q ON q.offer_id = o.id
                  AND NOT EXISTS (SELECT 1 FROM reference_quote newer
                                  WHERE newer.offer_id = o.id AND newer.verified_at > q.verified_at)
             """;
 
-    private static final String COUNT_PUBLIC_OFFERS = """
-            SELECT COUNT(*)
+    static final String PUBLIC_ELIGIBILITY =
+            "p.mainland_china_verified = TRUE AND (q.id IS NULL OR q.currency = :currency)";
+
+    private static final String FROM_WITH_LATEST_QUOTE = """
             FROM offer o
+            JOIN platform p ON p.id = o.platform_id
             JOIN gpu_model g ON g.id = o.gpu_model_id
-            """;
+            """ + JOIN_LATEST_QUOTE;
+
+    private static final String PUBLIC_SCOPE = " WHERE " + PUBLIC_ELIGIBILITY;
+
+    private static final String SELECT_OFFER = SELECT_WITH_LATEST_QUOTE + FROM_WITH_LATEST_QUOTE;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
@@ -62,7 +70,7 @@ public class OfferRepository {
      */
     public List<Offer> findPublicOffers(String gpuModel, Integer gpuCount, int limit, long offset) {
         MapSqlParameterSource params = new MapSqlParameterSource();
-        StringBuilder sql = new StringBuilder(SELECT_WITH_LATEST_QUOTE)
+        StringBuilder sql = new StringBuilder(SELECT_OFFER)
                 .append(filterClause(gpuModel, gpuCount, params))
                 .append(" ORDER BY o.id LIMIT :limit OFFSET :offset");
         params.addValue("limit", limit);
@@ -75,7 +83,7 @@ public class OfferRepository {
      */
     public long countPublicOffers(String gpuModel, Integer gpuCount) {
         MapSqlParameterSource params = new MapSqlParameterSource();
-        String sql = COUNT_PUBLIC_OFFERS + filterClause(gpuModel, gpuCount, params);
+        String sql = "SELECT COUNT(*) " + FROM_WITH_LATEST_QUOTE + filterClause(gpuModel, gpuCount, params);
         Long total = jdbcTemplate.queryForObject(sql, params, Long.class);
         return total == null ? 0L : total;
     }
@@ -84,9 +92,18 @@ public class OfferRepository {
      * 按编号读取单个方案及其最新报价；编号不存在时返回空。
      */
     public Optional<Offer> findOffer(long offerId) {
-        List<Offer> offers = jdbcTemplate.query(SELECT_WITH_LATEST_QUOTE + " WHERE o.id = :offerId",
-                new MapSqlParameterSource("offerId", offerId), this::mapOffer);
-        return offers.stream().findFirst();
+        return findOffer(offerId, false);
+    }
+
+    public Optional<Offer> findPublicOffer(long offerId) {
+        return findOffer(offerId, true);
+    }
+
+    private Optional<Offer> findOffer(long offerId, boolean publicOnly) {
+        String scope = publicOnly ? PUBLIC_SCOPE + " AND" : " WHERE";
+        var params = new MapSqlParameterSource("offerId", offerId).addValue("currency", DomesticCurrency.CNY);
+        return jdbcTemplate.query(SELECT_OFFER + scope + " o.id = :offerId", params, this::mapOffer)
+                .stream().findFirst();
     }
 
     /**
@@ -96,7 +113,8 @@ public class OfferRepository {
      * 稳定排序，重复请求可核对同一顺序。
      */
     public List<Offer> findAllWithLatestQuote() {
-        return jdbcTemplate.query(SELECT_WITH_LATEST_QUOTE + " ORDER BY o.id", this::mapOffer);
+        return jdbcTemplate.query(SELECT_OFFER + PUBLIC_SCOPE + " ORDER BY o.id",
+                new MapSqlParameterSource("currency", DomesticCurrency.CNY), this::mapOffer);
     }
 
     public boolean existsById(long offerId) {
@@ -105,7 +123,8 @@ public class OfferRepository {
     }
 
     private String filterClause(String gpuModel, Integer gpuCount, MapSqlParameterSource params) {
-        StringBuilder clause = new StringBuilder(" WHERE 1 = 1");
+        StringBuilder clause = new StringBuilder(PUBLIC_SCOPE);
+        params.addValue("currency", DomesticCurrency.CNY);
         if (gpuModel != null) {
             clause.append(" AND g.name = :gpuModel");
             params.addValue("gpuModel", gpuModel);

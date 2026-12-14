@@ -83,19 +83,25 @@ public class ReferenceQuoteRepository {
         return quotes.stream().findFirst();
     }
 
-    public long countByOfferId(long offerId) {
-        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM reference_quote WHERE offer_id = :offerId",
-                new MapSqlParameterSource("offerId", offerId), Long.class);
+    public long countByOfferId(long offerId, String currency) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM reference_quote WHERE offer_id = :offerId"
+                        + currencyFilter(currency),
+                new MapSqlParameterSource("offerId", offerId).addValue("currency", currency), Long.class);
     }
 
-    public List<ReferenceQuote> findByOfferId(long offerId, int limit, long offset) {
+    public List<ReferenceQuote> findByOfferId(long offerId, String currency, int limit, long offset) {
         MapSqlParameterSource params = new MapSqlParameterSource("offerId", offerId)
+                .addValue("currency", currency)
                 .addValue("limit", limit)
                 .addValue("offset", offset);
         return jdbcTemplate.query(
-                SELECT_COLUMNS + " WHERE offer_id = :offerId ORDER BY verified_at DESC, id DESC"
-                        + " LIMIT :limit OFFSET :offset",
+                SELECT_COLUMNS + " WHERE offer_id = :offerId" + currencyFilter(currency)
+                        + " ORDER BY verified_at DESC, id DESC LIMIT :limit OFFSET :offset",
                 params, this::mapQuote);
+    }
+
+    private String currencyFilter(String currency) {
+        return currency == null ? "" : " AND currency = :currency";
     }
 
     /**

@@ -355,7 +355,7 @@ class SortPreferenceOrderTest {
     }
 
     private long insertPlatform(String sourceUrl) {
-        jdbcTemplate.update("INSERT INTO platform (name, source_url, quote_validity_hours) VALUES (?, ?, ?)",
+        jdbcTemplate.update("INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified) VALUES (?, ?, ?, TRUE)",
                 "排序平台", sourceUrl, 24);
         Long id = jdbcTemplate.queryForObject("SELECT id FROM platform WHERE source_url = ?",
                 Long.class, sourceUrl);

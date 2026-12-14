@@ -2,6 +2,7 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.ClockProvider;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Offer;
 import com.computenexus.domain.OfferEntryStatus;
@@ -86,8 +87,12 @@ public class OfferQueryService {
      */
     public Offer getPublicOffer(String offerId) {
         long id = parseOfferId(offerId);
-        return offerRepository.findOffer(id)
+        return offerRepository.findPublicOffer(id)
                 .orElseThrow(this::offerNotFound);
+    }
+
+    public Offer getStoredOffer(long id) {
+        return offerRepository.findOffer(id).orElseThrow(this::offerNotFound);
     }
 
     /**
@@ -106,16 +111,26 @@ public class OfferQueryService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PageResponse<OfferQuoteView> listOfferQuotes(String offerId, String page, String pageSize) {
-        long id = parseOfferId(offerId);
         PageQuery pageQuery = PageQuery.of(page, pageSize);
+        long id = getPublicOffer(offerId).getId();
+        return quoteHistory(id, pageQuery, DomesticCurrency.CNY);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<OfferQuoteView> listStoredOfferQuotes(String offerId, String page, String pageSize) {
+        long id = parseOfferId(offerId);
         if (!offerRepository.existsById(id)) {
             throw offerNotFound();
         }
 
-        long totalItems = referenceQuoteRepository.countByOfferId(id);
+        return quoteHistory(id, PageQuery.of(page, pageSize), null);
+    }
+
+    private PageResponse<OfferQuoteView> quoteHistory(long id, PageQuery pageQuery, String currency) {
+        long totalItems = referenceQuoteRepository.countByOfferId(id, currency);
         Instant now = clockProvider.now();
         List<OfferQuoteView> items = referenceQuoteRepository
-                .findByOfferId(id, pageQuery.pageSize(), pageQuery.offset())
+                .findByOfferId(id, currency, pageQuery.pageSize(), pageQuery.offset())
                 .stream()
                 .map(quote -> toQuoteView(quote, now))
                 .toList();

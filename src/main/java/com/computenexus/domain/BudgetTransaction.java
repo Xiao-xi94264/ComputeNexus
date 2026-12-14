@@ -51,6 +51,17 @@ public class BudgetTransaction {
     /** 记录时间。 */
     private Instant recordedAt;
 
+    /** 从关联申请或团队预算读取的币种。 */
+    private String currency;
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public void setCurrency(String currency) {
+        this.currency = currency;
+    }
+
     public BudgetTransaction() {
     }
 

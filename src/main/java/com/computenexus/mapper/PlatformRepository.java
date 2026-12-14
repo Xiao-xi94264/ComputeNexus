@@ -1,6 +1,7 @@
 package com.computenexus.mapper;
 
 import com.computenexus.domain.Platform;
+import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
@@ -18,6 +19,14 @@ public interface PlatformRepository extends CrudRepository<Platform, Long> {
     /**
      * 按来源链接查询平台，用于登记前判重。来源链接在库内唯一。
      */
-    @Query("SELECT id, name, source_url, quote_validity_hours FROM platform WHERE source_url = :sourceUrl")
+    @Query("SELECT id, name, source_url, quote_validity_hours, mainland_china_verified FROM platform WHERE source_url = :sourceUrl")
     Optional<Platform> findBySourceUrl(@Param("sourceUrl") String sourceUrl);
+
+    @Modifying
+    @Query("UPDATE platform SET mainland_china_verified = :verified WHERE id = :platformId")
+    void updateMainlandChinaVerification(@Param("platformId") long platformId, @Param("verified") boolean verified);
+
+    @Modifying
+    @Query("UPDATE platform SET quote_validity_hours = :hours WHERE id = :platformId")
+    void updateQuoteValidityHours(@Param("platformId") long platformId, @Param("hours") int hours);
 }

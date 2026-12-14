@@ -321,7 +321,7 @@ class ApplicationReturnAndResubmitTest {
                 login(MEMBER_A1_USERNAME)), 409, "QUOTE_UPDATE_REQUIRED");
         // 币种不一致：沿用提交口径拒绝。
         assertError(put(resubmissionPath(applicationId), resubmissionBody(usdOfferId, "2000.00", "20"),
-                login(MEMBER_A1_USERNAME)), 409, "CURRENCY_MISMATCH");
+                login(MEMBER_A1_USERNAME)), 404, "OFFER_NOT_FOUND");
         // 方案不存在：404。
         assertError(put(resubmissionPath(applicationId), resubmissionBody(999999L, "2000.00", "20"),
                 login(MEMBER_A1_USERNAME)), 404, "OFFER_NOT_FOUND");
@@ -465,8 +465,8 @@ class ApplicationReturnAndResubmitTest {
         int seq = ++offerSequence;
         String platformSource = "https://return-platform.example/" + platformName + "-" + seq;
         jdbcTemplate.update("""
-                INSERT INTO platform (name, source_url, quote_validity_hours)
-                VALUES (?, ?, 24)
+                INSERT INTO platform (name, source_url, quote_validity_hours, mainland_china_verified)
+                VALUES (?, ?, 24, TRUE)
                 """, platformName, platformSource);
         Long platformId = jdbcTemplate.queryForObject(
                 "SELECT id FROM platform WHERE source_url = ?", Long.class, platformSource);

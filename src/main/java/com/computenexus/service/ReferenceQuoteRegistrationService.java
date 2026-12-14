@@ -1,6 +1,7 @@
 package com.computenexus.service;
 
 import com.computenexus.common.BizException;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.common.SourceLinkValidator;
 import com.computenexus.domain.OfferConfiguration;
@@ -45,9 +46,6 @@ import java.util.Optional;
  */
 @Service
 public class ReferenceQuoteRegistrationService {
-
-    /** 与 V6 迁移 {@code reference_quote.currency VARCHAR(8)} 一致。 */
-    private static final int CURRENCY_MAX_LENGTH = 8;
 
     /** 与 V6 迁移 {@code reference_quote.billing_mode VARCHAR(64)} 一致。 */
     private static final int BILLING_MODE_MAX_LENGTH = 64;
@@ -158,7 +156,7 @@ public class ReferenceQuoteRegistrationService {
         ReferenceQuote quote = new ReferenceQuote();
         quote.setSourceUrl(SourceLinkValidator.requirePublicPageUrl(request.getSourceUrl()));
         quote.setVerifiedAt(requireVerifiedAt(request.getVerifiedAt()));
-        quote.setCurrency(requireText(request.getCurrency(), "币种", CURRENCY_MAX_LENGTH));
+        quote.setCurrency(DomesticCurrency.requireCny(request.getCurrency(), ErrorCode.INVALID_QUOTE));
         quote.setBillingMode(requireText(request.getBillingMode(), "计费方式", BILLING_MODE_MAX_LENGTH));
         quote.setUnitPrice(requireAmount(request.getUnitPrice(), "计费单价", FEE_SCALE, FEE_INTEGER_DIGITS));
         quote.setFixedFee(optionalAmount(request.getFixedFee(), "固定费用", FEE_SCALE, FEE_INTEGER_DIGITS));

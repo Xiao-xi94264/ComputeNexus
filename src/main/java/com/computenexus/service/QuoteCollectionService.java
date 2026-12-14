@@ -100,6 +100,10 @@ public class QuoteCollectionService {
         Platform platform = platformRepository.findById(offer.getPlatformId())
                 .orElseThrow(() -> new BizException(ErrorCode.PLATFORM_NOT_FOUND, PLATFORM_NOT_FOUND_MESSAGE));
 
+        if (!platform.isMainlandChinaVerified()) {
+            throw new BizException(ErrorCode.INVALID_INPUT, "平台尚未通过中国大陆服务与人民币计价核验");
+        }
+
         QuoteCollectionResult result;
         try {
             result = collector.collect(

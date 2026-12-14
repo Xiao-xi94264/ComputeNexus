@@ -2,6 +2,7 @@ package com.computenexus.service;
 
 import com.computenexus.common.BizException;
 import com.computenexus.common.BudgetAmountRules;
+import com.computenexus.common.DomesticCurrency;
 import com.computenexus.common.ErrorCode;
 import com.computenexus.domain.Account;
 import com.computenexus.domain.TeamBudget;
@@ -82,7 +83,8 @@ public class TeamBudgetConfigurationService {
             if (requestedCurrency == null) {
                 throw new BizException(ErrorCode.INVALID_INPUT, CURRENCY_REQUIRED_MESSAGE);
             }
-            budget = new TeamBudget(teamId, requestedCurrency, totalBudget);
+            budget = new TeamBudget(teamId,
+                    DomesticCurrency.requireCny(requestedCurrency, ErrorCode.CURRENCY_MISMATCH), totalBudget);
         }
 
         return TeamBudgetOwnerView.of(teamBudgetRepository.save(budget));

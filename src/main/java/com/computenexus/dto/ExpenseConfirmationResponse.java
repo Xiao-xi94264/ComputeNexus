@@ -21,6 +21,7 @@ import java.util.List;
 public record ExpenseConfirmationResponse(long expenseId,
                                           long applicationId,
                                           ExpenseStatus status,
+                                          String currency,
                                           BigDecimal confirmedAmount,
                                           BigDecimal releasedAmount,
                                           String operationNumber,

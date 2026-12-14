@@ -42,6 +42,7 @@ public class BudgetOccupationRepository {
         budget.setId(rs.getLong("id"));
         budget.setTeamId(rs.getLong("team_id"));
         budget.setProjectId(rs.getLong("project_id"));
+        budget.setCurrency(rs.getString("currency"));
         budget.setProjectLimit(rs.getBigDecimal("project_limit"));
         budget.setConfirmedExpense(rs.getBigDecimal("confirmed_expense"));
         budget.setOccupiedBudget(rs.getBigDecimal("occupied_budget"));
@@ -78,7 +79,7 @@ public class BudgetOccupationRepository {
      */
     public Optional<ProjectBudget> lockProjectBudget(long teamId, long projectId) {
         List<ProjectBudget> budgets = jdbcTemplate.query("""
-                SELECT id, team_id, project_id, project_limit, confirmed_expense, occupied_budget
+                SELECT id, team_id, project_id, currency, project_limit, confirmed_expense, occupied_budget
                 FROM project_budget
                 WHERE team_id = :teamId AND project_id = :projectId
                 FOR UPDATE

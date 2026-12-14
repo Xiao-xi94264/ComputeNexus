@@ -230,7 +230,7 @@ public class ExpenseSettlementService {
         }
 
         return new ExpenseConfirmationResponse(expense.getId(), application.getId(), ExpenseStatus.SETTLED,
-                confirmedAmount, releasedAmount, operationNumber, transactionsOf(operationNumber));
+                expense.getCurrency(), confirmedAmount, releasedAmount, operationNumber, transactionsOf(operationNumber));
     }
 
     /**
@@ -244,7 +244,7 @@ public class ExpenseSettlementService {
             throw invalidTransition(SETTLED_MESSAGE);
         }
         return new ExpenseConfirmationResponse(expense.getId(), expense.getApplicationId(), expense.getStatus(),
-                expense.getActualAmount(), expense.getReleasedAmount(), operationNumber,
+                expense.getCurrency(), expense.getActualAmount(), expense.getReleasedAmount(), operationNumber,
                 transactionsOf(operationNumber));
     }
 

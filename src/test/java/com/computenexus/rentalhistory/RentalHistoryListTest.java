@@ -61,7 +61,7 @@ class RentalHistoryListTest {
         addMember(teamId, "list-member", ownerSession);
 
         long platformId = insert("platform", Map.of("name", "租借记录平台",
-                "source_url", "https://history.example", "quote_validity_hours", 24));
+                "source_url", "https://history.example", "quote_validity_hours", 24, "mainland_china_verified", true));
         long gpuModelId = insert("gpu_model", Map.of("name", "A100", "parameters", "80 GB",
                 "source_url", "https://gpu.example/a100"));
         offerId = insert("offer", Map.of("platform_id", platformId, "gpu_model_id", gpuModelId,

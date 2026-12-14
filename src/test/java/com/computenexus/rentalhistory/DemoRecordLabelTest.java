@@ -89,9 +89,9 @@ class DemoRecordLabelTest {
         addMember(normalTeamId, "label-member", ownerSession);
 
         demoApplicationId = insertSettledRecord(demoTeamId, demoProjectId, offerId, DEMO_SOURCE_URL,
-                DEMO_VERIFIED_AT);
+                DEMO_VERIFIED_AT, "CNY");
         normalApplicationId = insertSettledRecord(normalTeamId, normalProjectId, offerId, NORMAL_SOURCE_URL,
-                NORMAL_VERIFIED_AT);
+                NORMAL_VERIFIED_AT, "USD");
     }
 
     @Test
@@ -126,6 +126,9 @@ class DemoRecordLabelTest {
         assertThat(demoDetail.path("expense").path("releasedAmount").decimalValue()).isEqualByComparingTo("25.00");
         assertThat(demoDetail.has("budgetTransactions")).isFalse();
         JsonNode normalDetail = data(get(DETAIL_PATH.formatted(normalTeamId, normalApplicationId), memberSession));
+        assertThat(normalDetail.path("currency").asText()).isEqualTo("USD");
+        assertThat(normalDetail.path("expense").path("currency").asText()).isEqualTo("USD");
+        assertThat(normalDetail.path("snapshot").path("currency").asText()).isEqualTo("USD");
         assertThat(normalDetail.path("snapshot").path("sourceUrl").asText()).isEqualTo(NORMAL_SOURCE_URL);
         assertThat(Instant.parse(normalDetail.path("snapshot").path("verifiedAt").asText()))
                 .isEqualTo(NORMAL_VERIFIED_AT.toInstant());
@@ -148,24 +151,24 @@ class DemoRecordLabelTest {
         assertThat(ownerDetail.path("budgetTransactions").get(0).path("changeType").asText()).isEqualTo("OCCUPY");
     }
 
-    private long insertSettledRecord(long team, long project, long offer, String sourceUrl, Timestamp verifiedAt) {
+    private long insertSettledRecord(long team, long project, long offer, String sourceUrl, Timestamp verifiedAt, String currency) {
         long application = insert("compute_application", columns(
                 "team_id", team, "project_id", project, "offer_id", offer,
                 "applicant_account_id", memberId, "handler_account_id", memberId,
                 "requested_amount", new BigDecimal("100.00"), "approved_amount", new BigDecimal("100.00"),
-                "currency", "CNY", "rental_duration_hours", new BigDecimal("100.00"),
+                "currency", currency, "rental_duration_hours", new BigDecimal("100.00"),
                 "status", "SETTLED", "recorded_at", RECORDED_AT));
         insert("application_snapshot", columns(
                 "application_id", application, "offer_id", offer, "platform_name", "标记对照平台",
                 "gpu_model_name", "A100", "gpu_count", 1, "configuration", "16 vCPU",
-                "rental_duration_hours", new BigDecimal("100.00"), "currency", "CNY",
+                "rental_duration_hours", new BigDecimal("100.00"), "currency", currency,
                 "billing_mode", "按卡时", "unit_price", new BigDecimal("1.00"),
                 "fixed_fee", new BigDecimal("0.00"), "billing_quantity", new BigDecimal("100.0000"),
                 "mandatory_fee", new BigDecimal("0.00"), "source_url", sourceUrl,
                 "verified_at", verifiedAt, "requested_amount", new BigDecimal("100.00"), "revision", 1,
                 "estimated_total_cost", new BigDecimal("100.00"), "recorded_at", RECORDED_AT));
         long expense = insert("expense", Map.of(
-                "application_id", application, "registrar_account_id", memberId, "currency", "CNY",
+                "application_id", application, "registrar_account_id", memberId, "currency", currency,
                 "actual_amount", new BigDecimal("75.00"), "status", "SETTLED",
                 "confirmed_by_account_id", ownerId, "operation_no", "op-label-" + application,
                 "confirmed_at", CONFIRMED_AT, "released_amount", new BigDecimal("25.00"),
