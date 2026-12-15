@@ -1,6 +1,8 @@
 package com.computenexus.seed;
 
+import com.computenexus.common.ClockProvider;
 import com.computenexus.service.FoundationSeedService;
+import com.computenexus.service.GpushareCollector;
 import com.computenexus.service.QuoteCollectionResult;
 import com.computenexus.service.QuoteCollectionService;
 import com.computenexus.support.AccountSessionFixture;
@@ -8,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -205,6 +208,94 @@ class DemoRentalWorkflowTest {
                 .path("recommendationResults").get(0);
         assertThat(saved.path("currency").asText()).isEqualTo("CNY");
         assertThat(saved.has("rentalEntryUrl")).isFalse();
+    }
+
+    /**
+     * 国内平台实网验收（ADR 0027、0028）：默认跳过，用 {@code -Dcomputenexus.live=true} 启用。
+     *
+     * <p>覆盖三件事：恒源云自动采集可从官方价格表读取人民币挂牌价并留下可回查的采集记录；
+     * 两家国内平台同型号同卡数的人民币方案可完整估算并排名；批准 100、官方入口 302、
+     * 登记并确认 75、释放 25 与租借记录详情回查的主链路成立。
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "computenexus.live", matches = "true")
+    void verifiesDomesticPlatformsLive() throws Exception {
+        long model = gpuModel("https://gpushare.com/docs/getting-started/car/");
+        long autodl = platform("AutoDL", AUTODL);
+        long gpushare = platform("恒源云", GPUSHARE);
+        long autodlOffer = createOffer(autodl, model, AUTODL, AUTODL_ENTRY);
+        long gpushareOffer = createOffer(gpushare, model, GPUSHARE, "https://gpushare.com/store");
+
+        // 1) 自动采集：适配器读取恒源云官方价格表，采集记录与报价都可回查。
+        var outcome = collection.collect(new GpushareCollector(new ClockProvider()), gpushareOffer);
+        assertThat(outcome.collectionRunId()).isPositive();
+        JsonNode run = get("/admin/collection-runs", admin).path("items").get(0);
+        assertThat(run.path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(run.path("platformName").asText()).isEqualTo("恒源云");
+        JsonNode collected = get("/offers/" + gpushareOffer + "/quotes", null).path("items").get(0);
+        assertThat(collected.path("currency").asText()).isEqualTo("CNY");
+        assertThat(collected.path("sourceUrl").asText()).isEqualTo(
+                "https://gpushare.com/docs/getting-started/car/");
+        assertThat(collected.path("unitPrice").decimalValue()).isGreaterThan(BigDecimal.ZERO);
+
+        // 2) 补齐必收项后的完整报价：AutoDL 另计系统盘 0.10 元/日，恒源云实例自带 20GB 不另计。
+        Instant verifiedAt = Instant.now().plusSeconds(1).truncatedTo(ChronoUnit.SECONDS);
+        post("/admin/offers/" + autodlOffer + "/quotes", admin, Map.of(
+                "sourceUrl", "https://www.autodl.com/docs/price/", "verifiedAt", verifiedAt.toString(),
+                "currency", "CNY", "billingMode", "PER_GPU_HOUR", "unitPrice", new BigDecimal("1.32"),
+                "fixedFee", BigDecimal.ZERO, "mandatoryFee", new BigDecimal("0.10")), 201);
+        post("/admin/offers/" + gpushareOffer + "/quotes", admin, Map.of(
+                "sourceUrl", "https://gpushare.com/docs/product/price/", "verifiedAt", verifiedAt.toString(),
+                "currency", "CNY", "billingMode", "PER_GPU_HOUR", "unitPrice", new BigDecimal("1.71"),
+                "fixedFee", BigDecimal.ZERO, "mandatoryFee", BigDecimal.ZERO), 201);
+        data(send("PUT", "/admin/offers/" + autodlOffer + "/entry-status", admin,
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", AUTODL)), 200);
+        data(send("PUT", "/admin/offers/" + gpushareOffer + "/entry-status", admin,
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", GPUSHARE)), 200);
+
+        // 3) 10 小时比价：两家同型号同卡数的人民币方案都完整可估算并参与排名。
+        JsonNode ranking = compare(autodlOffer, gpushareOffer).path("priceRankings").get(0);
+        assertThat(ranking.path("entries")).hasSize(2);
+        assertThat(ranking.path("entries").get(0).path("offerId").asLong()).isEqualTo(autodlOffer);
+        money(ranking.path("entries").get(0), "estimatedTotalCost", "13.30");
+        money(ranking.path("entries").get(1), "estimatedTotalCost", "17.10");
+
+        // 4) 主链路：直接添加成员、申请 100、批准、官方入口 302、登记并确认 75、释放 25。
+        String owner = login(FoundationSeedService.DEMO_OWNER_USERNAME);
+        String member = login(FoundationSeedService.DEMO_UNJOINED_USERNAME);
+        long teamId = db.queryForObject("SELECT id FROM team WHERE name = ?", Long.class,
+                FoundationSeedService.DEMO_TEAM_NAME);
+        long projectId = db.queryForObject("SELECT id FROM project WHERE team_id = ? AND name = ?", Long.class,
+                teamId, FoundationSeedService.DEMO_PROJECT_NAMES.get(1));
+        String team = "/teams/" + teamId;
+        data(send("PUT", team + "/budget", owner, Map.of("totalBudget", 200, "currency", "CNY")), 200);
+        data(send("PUT", team + "/projects/" + projectId + "/budget", owner, Map.of("projectLimit", 200)), 200);
+        post(team + "/members", owner, Map.of("username", FoundationSeedService.DEMO_UNJOINED_USERNAME), 201);
+
+        long application = submit(team, member, projectId, autodlOffer);
+        JsonNode approval = post("/applications/" + application + "/decisions", owner,
+                Map.of("action", "APPROVE"), 200);
+        money(approval, "approvedAmount", "100");
+        assertRedirect(autodlOffer, member, AUTODL_ENTRY);
+
+        JsonNode expense = post("/applications/" + application + "/expense", member, Map.of(
+                "items", List.of(Map.of("name", "模拟业务数据：算力费用", "amount", "75")),
+                "evidences", List.of(Map.of("evidenceUrl", RECEIPT))), 201);
+        long expenseId = expense.path("expenseId").asLong();
+        JsonNode confirmation = post("/expenses/" + expenseId + "/confirmation", owner,
+                Map.of("operationNumber", "live-06-settle"), 200);
+        money(confirmation, "confirmedAmount", "75");
+        money(confirmation, "releasedAmount", "25");
+
+        // 5) 一次详情查询回查批准 100、确认 75、释放 25 与四条预算流水。
+        JsonNode detail = get(team + "/rental-history/" + application, owner);
+        assertThat(detail.path("status").asText()).isEqualTo("SETTLED");
+        assertThat(detail.path("currency").asText()).isEqualTo("CNY");
+        assertThat(detail.path("simulatedBusinessData").asBoolean()).isTrue();
+        money(detail, "approvedAmount", "100");
+        assertAmountsAndEvidence(detail.path("expense"));
+        assertThat(detail.path("budgetTransactions")).hasSize(4);
+        assertThat(detail.path("snapshot").path("currency").asText()).isEqualTo("CNY");
     }
 
     private void verifyBusinessWorkflow(long offer, Instant verifiedAt) throws Exception {
