@@ -1,7 +1,7 @@
 # 06 验证算力选型至结算回查的主验收链路
 
 Type: task
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: foundation/06, team-rental-history/05, compute-recommendations/03, compute-comparison/04, compute-offers/10, compute-offers/11, compute-offers/14
 
 ## 目标
@@ -16,13 +16,13 @@ Blocked by: foundation/06, team-rental-history/05, compute-recommendations/03, c
 
 ## 验收标准
 
-- [ ] 用两家真实平台的同型号同卡数方案核对比价，至少一家实际自动采集可回查。运行真实平台验收前需先确定并接入平台。
+- [ ] 用两家面向中国大陆提供服务、以人民币计价的国内平台的同型号同卡数方案核对比价，至少一家实际自动采集可回查。恢复验收后先确定并接入平台。
 - [ ] 使用已注册的种子账号直接添加成员，随后选型、申请、批准 100、打开官方入口并用模拟业务数据登记并确认 75。
 - [ ] 一次团队租借记录详情可查批准 100、确认 75、释放 25 及预算流水关联。
 
 ## 验收前置
 
-已确认采用 Runpod Secure Cloud 和 Lambda。Runpod 已接入公开报价自动采集，报价备份保留提前核验的时间。
+依据 [ADR 0027](../../../docs/adr/0027-首版采用中国大陆平台和人民币.md)，真实平台收尾暂缓，待用户确认恢复后按国内平台和人民币场景重新核对。费用待确认项由用户在第三方官方入口核对。以下 Runpod 和 Lambda 记录保留为此前的阶段验收证据。
 
 ## 阶段验收记录
 
@@ -58,4 +58,4 @@ Blocked by: foundation/06, team-rental-history/05, compute-recommendations/03, c
 
 - `mvn -B "-Dtest=DemoRentalWorkflowTest" "-Dcomputenexus.demo.live=true" test` 通过 3 项，含实际外网采集、隔离 H2 主流程及无需外网的真实报价 CSV 导入回查。离线回查确认两家单价、来源和原核验时间。
 - `mvn -B clean verify` 返回 `BUILD SUCCESS`，共计 417 项，416 项通过，0 失败、0 错误。默认跳过 1 项需显式启用的实网验收，该项已在定向运行通过。H2 的 Flyway 迁移至 V25。
-- 完整必收项尚未核验，真实报价暂无法完成费用排名及串入团队选型和结算回查。票面保持 `ready-for-agent`，真实平台端到端验收保留待完成。
+- 当时仍缺完整必收项，真实报价的费用排名和选型至结算回查未完成。本阶段将票标为 `ready-for-agent`，现行状态及恢复条件见票头与验收前置。
