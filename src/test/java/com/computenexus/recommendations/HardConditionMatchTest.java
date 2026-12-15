@@ -93,7 +93,7 @@ class HardConditionMatchTest {
         fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "UNCONFIRMED");
         fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.validQuote(), "CONFIRMED_INVALID");
         fixtures.insertOffer(2, "10.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(), "CONFIRMED_AVAILABLE");
-        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "USD", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
+        fixtures.insertOffer(2, "10.00", "5.00", "5.00", "HKD", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
         // 必收项缺失：预计总费用不完整，缺费方案不进入预算内推荐。
         fixtures.insertOffer(2, "10.00", "5.00", null, "CNY", fixtures.validQuote(), "CONFIRMED_AVAILABLE");
         // 待核验报价：尚无成功核验结果，同样不进入预算内推荐。
@@ -160,7 +160,7 @@ class HardConditionMatchTest {
                 "CONFIRMED_AVAILABLE");
         OfferRow fewerCards = fixtures.insertOffer(1, "5.00", "5.00", "5.00", "CNY", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
-        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "USD", fixtures.validQuote(),
+        fixtures.insertOffer(2, "1.00", "5.00", "5.00", "HKD", fixtures.validQuote(),
                 "CONFIRMED_AVAILABLE");
         fixtures.insertOffer(2, "1.00", "5.00", "5.00", "CNY", fixtures.historicalQuote(),
                 "CONFIRMED_AVAILABLE");

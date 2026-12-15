@@ -70,7 +70,7 @@ mvn clean verify
 验收用例（真实内嵌容器 + H2 + Flyway，匿名 HTTP，无会话 Cookie）：
 
 - 预算 100.00 CNY，三条同币种报价齐全方案（99.70 / 100.00 / 100.30）：`withinBudget` 分别 true / true / false；响应字段顺序保持 3-3 原序且 `withinBudget` 追加在 cost 之后。
-- 缺费（已知费用 97.70 与待确认项「必收项」）、历史报价（HISTORICAL）、待核验（无报价，PENDING_VERIFICATION）、异币种（USD）：四个方案均保留原费用展示且响应不含 `withinBudget`。
+- 缺费（已知费用 97.70 与待确认项「必收项」）、历史报价（HISTORICAL）、待核验（无报价，PENDING_VERIFICATION）、异币种（HKD）：四个方案均保留原费用展示且响应不含 `withinBudget`。
 - 同时提出配套最低要求与预算：匹配结果仍 UNDETERMINED 且 `withinBudget=true`。
 - 预算金额 0、-5、只给金额、只给币种、空白币种：均 400 INVALID_INPUT。
 - 不提供预算：与 3-3 行为一致，费用齐全方案也不含 `withinBudget`。

@@ -164,9 +164,9 @@ class ApplicationQuoteRecheckTest {
     void latestQuoteCurrencyChangeRefusesApproval() throws Exception {
         long applicationId = submitPendingApplication(REQUESTED_AMOUNT);
 
-        // 最新报价换成 USD：数值上 192.00 低于申请金额 1894.00，但币种不同、金额不可比，
+        // 最新报价换成 HKD：数值上 192.00 低于申请金额 1894.00，但币种不同、金额不可比，
         // 因此按报价已变化处理，不做换算比较（规格 2.1、ADR 0010）。
-        insertQuote(offerId, "USD", new BigDecimal("1.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+        insertQuote(offerId, "HKD", new BigDecimal("1.00"), BigDecimal.ZERO, BigDecimal.ZERO,
                 LocalDateTime.now().minusMinutes(10), LocalDateTime.now().plusDays(7));
 
         HttpResponse<String> response = approve(applicationId);

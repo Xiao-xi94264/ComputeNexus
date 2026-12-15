@@ -445,7 +445,7 @@ class ApplicationOfferChangeTest {
                 sessions.login(MEMBER_A1_USERNAME)), 409, "QUOTE_UPDATE_REQUIRED");
 
         // 历史外币方案不可选，返回 404 OFFER_NOT_FOUND。
-        long foreignOfferId = insertChangedOffer(HIGHER_UNIT_PRICE, "USD", null);
+        long foreignOfferId = insertChangedOffer(HIGHER_UNIT_PRICE, "HKD", null);
         assertError(post(changesPath(rentableApplicationId), offerChangeBody(foreignOfferId, "外币报价"),
                 sessions.login(MEMBER_A1_USERNAME)), 404, "OFFER_NOT_FOUND");
 

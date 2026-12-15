@@ -89,7 +89,7 @@ Blocked by: foundation/06, compute-applications/04, compute-applications/05
    - 追加单价 12.00 的有效报价（预计总费用 2374.00 > 1894.00）→ 409 `QUOTE_UPDATE_REQUIRED`，
      原因含「预计总费用」，状态、占用与流水零变化。
 3. 最新报价换币种（`#latestQuoteCurrencyChangeRefusesApproval`）
-   - 追加 USD 报价（数值 192.00 低于 1894.00）→ 仍 409，原因含「币种」，不按数值比较。
+   - 追加 HKD 报价（数值 192.00 低于 1894.00）→ 仍 409，原因含「币种」，不按数值比较。
 4. 方案卡数被改写（`#approvalUsesSnapshottedCardCountWhenOfferConfigurationChanges`）
    - 提交后把 `offer.gpu_count` 改为 4 并登记单价 16.00 → 按快照 8 卡估算 3142.00 → 409；
      按改动后的 4 卡只有 1606.00，会漏判涨价。

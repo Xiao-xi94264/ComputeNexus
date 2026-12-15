@@ -91,7 +91,7 @@ class DemoRecordLabelTest {
         demoApplicationId = insertSettledRecord(demoTeamId, demoProjectId, offerId, DEMO_SOURCE_URL,
                 DEMO_VERIFIED_AT, "CNY");
         normalApplicationId = insertSettledRecord(normalTeamId, normalProjectId, offerId, NORMAL_SOURCE_URL,
-                NORMAL_VERIFIED_AT, "USD");
+                NORMAL_VERIFIED_AT, "HKD");
     }
 
     @Test
@@ -126,9 +126,9 @@ class DemoRecordLabelTest {
         assertThat(demoDetail.path("expense").path("releasedAmount").decimalValue()).isEqualByComparingTo("25.00");
         assertThat(demoDetail.has("budgetTransactions")).isFalse();
         JsonNode normalDetail = data(get(DETAIL_PATH.formatted(normalTeamId, normalApplicationId), memberSession));
-        assertThat(normalDetail.path("currency").asText()).isEqualTo("USD");
-        assertThat(normalDetail.path("expense").path("currency").asText()).isEqualTo("USD");
-        assertThat(normalDetail.path("snapshot").path("currency").asText()).isEqualTo("USD");
+        assertThat(normalDetail.path("currency").asText()).isEqualTo("HKD");
+        assertThat(normalDetail.path("expense").path("currency").asText()).isEqualTo("HKD");
+        assertThat(normalDetail.path("snapshot").path("currency").asText()).isEqualTo("HKD");
         assertThat(normalDetail.path("snapshot").path("sourceUrl").asText()).isEqualTo(NORMAL_SOURCE_URL);
         assertThat(Instant.parse(normalDetail.path("snapshot").path("verifiedAt").asText()))
                 .isEqualTo(NORMAL_VERIFIED_AT.toInstant());

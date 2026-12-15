@@ -93,7 +93,7 @@ class ApplicationReturnAndResubmitTest {
     private Long expiredOfferId;
 
     /** 报价币种与团队固定币种不一致的方案。 */
-    private Long usdOfferId;
+    private Long nonCnyOfferId;
 
     /** 同批夹具内已生成的方案数，用于来源链接唯一后缀。 */
     private int offerSequence;
@@ -131,8 +131,8 @@ class ApplicationReturnAndResubmitTest {
                 new BigDecimal("10.00"), "CNY", VERIFIED_AT, EXPIRES_AT);
         expiredOfferId = insertOffer("退回平台三", 8, new BigDecimal("9.50"), new BigDecimal("50.00"),
                 new BigDecimal("20.00"), "CNY", VERIFIED_AT.minusDays(30), VERIFIED_AT.minusDays(20));
-        usdOfferId = insertOffer("退回平台四", 8, new BigDecimal("9.50"), new BigDecimal("50.00"),
-                new BigDecimal("20.00"), "USD", VERIFIED_AT, EXPIRES_AT);
+        nonCnyOfferId = insertOffer("退回平台四", 8, new BigDecimal("9.50"), new BigDecimal("50.00"),
+                new BigDecimal("20.00"), "HKD", VERIFIED_AT, EXPIRES_AT);
     }
 
     @AfterEach
@@ -320,7 +320,7 @@ class ApplicationReturnAndResubmitTest {
         assertError(put(resubmissionPath(applicationId), resubmissionBody(expiredOfferId, "2000.00", "20"),
                 login(MEMBER_A1_USERNAME)), 409, "QUOTE_UPDATE_REQUIRED");
         // 币种不一致：沿用提交口径拒绝。
-        assertError(put(resubmissionPath(applicationId), resubmissionBody(usdOfferId, "2000.00", "20"),
+        assertError(put(resubmissionPath(applicationId), resubmissionBody(nonCnyOfferId, "2000.00", "20"),
                 login(MEMBER_A1_USERNAME)), 404, "OFFER_NOT_FOUND");
         // 方案不存在：404。
         assertError(put(resubmissionPath(applicationId), resubmissionBody(999999L, "2000.00", "20"),

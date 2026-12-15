@@ -103,7 +103,7 @@ Blocked by: foundation/06, compute-applications/06, team-budget/05
    同上断言，流水与审批记录不增。
 9. 状态/报价/入参校验（`#offerChangeSubmissionValidatesStatusQuoteAndInput`）：待审批申请
    409、待费用确认（费用已登记即已租借）409、方案不存在 404 `OFFER_NOT_FOUND`、过期报价
-   409 `QUOTE_UPDATE_REQUIRED`、USD 报价 409 `CURRENCY_MISMATCH`、缺 `offerId` 与空原因
+   409 `QUOTE_UPDATE_REQUIRED`、HKD 报价 409 `CURRENCY_MISMATCH`、缺 `offerId` 与空原因
    422；全部失败后零变更记录、两级占用不变。
 10. 权限复用（`#offerChangeEndpointsReuseApplicationAccessGuards`）：未登录 401；同队其他
     成员、其他团队负责人、无团队身份 404；所属团队负责人提交 403（非提交人）；申请人本人

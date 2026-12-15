@@ -126,7 +126,7 @@ Blocked by: foundation/06, compute-applications/02
    - 待审批时重提 409 `INVALID_TRANSITION`；未登录 401；负责人（非申请人）403；
      同团队其他成员 404；其他团队负责人与无团队身份 404；不存在编号与 `abc` 404。
    - 缺方案、缺金额、负金额、三位小数、零时长、空请求体 422 `INVALID_INPUT`；
-     过期报价 409 `QUOTE_UPDATE_REQUIRED`；USD 报价 409 `CURRENCY_MISMATCH`；方案不存在 404。
+     过期报价 409 `QUOTE_UPDATE_REQUIRED`；HKD 报价 409 `CURRENCY_MISMATCH`；方案不存在 404。
    - 以上全部失败后：仍为待修改，`application_snapshot` 仍 1 行且首版逐列原值，申请的
      `offer_id` / 金额 / 时长未被改动，`approval_record` 仍 1 行，两级占用仍为 0（无新增快照、
      无部分更新）。

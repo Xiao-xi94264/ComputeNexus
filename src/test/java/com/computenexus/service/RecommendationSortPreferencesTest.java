@@ -26,13 +26,13 @@ class RecommendationSortPreferencesTest {
         RecommendationSortPreferences preferences = RecommendationSortPreferences.parse(
                 mapper.readTree("[{\"type\":\"LOWEST_TOTAL_COST\"}]"));
 
-        // 美元 4.00 名义金额远低于人民币 200.00，但异币种不做直接比价：
+        // 非人民币 4.00 名义金额远低于人民币 200.00，但异币种不做直接比价：
         // 两条候选费用偏好无法区分，同序位按方案编号升序稳定排列。
         List<RecommendationSortPreferences.Candidate> candidates = new ArrayList<>(List.of(
                 new RecommendationSortPreferences.Candidate("NVIDIA RTX 4090",
                         new BigDecimal("200.00"), "CNY", 1L),
                 new RecommendationSortPreferences.Candidate("NVIDIA RTX 4080",
-                        new BigDecimal("4.00"), "USD", 2L)));
+                        new BigDecimal("4.00"), "HKD", 2L)));
         candidates.sort(preferences.comparator());
 
         assertThat(candidates).extracting(RecommendationSortPreferences.Candidate::offerId)

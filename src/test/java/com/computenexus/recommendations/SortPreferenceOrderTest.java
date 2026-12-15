@@ -133,9 +133,9 @@ class SortPreferenceOrderTest {
 
     @Test
     void crossCurrencyCandidatesAreNeverDirectlyPriceCompared() throws Exception {
-        // 美元报价名义金额更低（4.00 USD），但预算币种为 CNY：不进入预算内推荐，
+        // 非人民币报价名义金额更低（4.00 HKD），但预算币种为 CNY：不进入预算内推荐，
         // 更不得与人民币候选出现在同一名次序列里被直接比价。
-        insertOffer("NVIDIA RTX 4080", "0.20", "USD");
+        insertOffer("NVIDIA RTX 4080", "0.20", "HKD");
         OfferRow cnyCheap = insertOffer("NVIDIA RTX 4080", "10.00", "CNY");
         OfferRow cnyExpensive = insertOffer("NVIDIA RTX 4090", "11.00", "CNY");
 
@@ -145,14 +145,14 @@ class SortPreferenceOrderTest {
 
         assertThat(data.path("status").asText()).isEqualTo("MATCHED");
         JsonNode results = data.path("recommendationResults");
-        // 只有同币种候选参与费用排序：人民币候选按费用升序，美元候选被排除在序列之外。
+        // 只有同币种候选参与费用排序：人民币候选按费用升序，非人民币候选被排除在序列之外。
         assertThat(results)
                 .extracting(node -> node.path("offerId").asLong())
                 .containsExactly(cnyCheap.id(), cnyExpensive.id());
         assertThat(results)
                 .extracting(node -> node.path("currency").asText())
                 .containsOnly("CNY");
-        // 候选资格沿用 02 票口径：美元候选不是被「排序」排除，而是本就不满足同币种预算资格。
+        // 候选资格沿用 02 票口径：非人民币候选不是被「排序」排除，而是本就不满足同币种预算资格。
         assertThat(results)
                 .extracting(node -> node.path("estimatedTotalCost").decimalValue())
                 .satisfies(costs -> assertThat(costs).isSortedAccordingTo(BigDecimal::compareTo));

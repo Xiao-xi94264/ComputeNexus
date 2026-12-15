@@ -34,10 +34,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class DemoRentalWorkflowTest {
 
-    private static final String MODEL = "NVIDIA H100 SXM 80 GB";
-    private static final String RUNPOD = "https://www.runpod.io/pricing";
-    private static final String RUNPOD_ENTRY = "https://console.runpod.io/deploy?gpu=H100+SXM";
-    private static final String LAMBDA = "https://lambda.com/pricing";
+    private static final String MODEL = "NVIDIA RTX 3090 24 GB";
+    /** AutoDL 官网：面向中国大陆、按小时以人民币计价的 GPU 租用平台。 */
+    private static final String AUTODL = "https://www.autodl.com/";
+    private static final String AUTODL_ENTRY = "https://www.autodl.com/market/list";
+    /** 恒源云（GPUSHARE）官网：面向中国大陆、按小时以人民币计价的 GPU 租用平台。 */
+    private static final String GPUSHARE = "https://gpushare.com/";
     private static final String CSV_HEADER = "platformId,gpuModelId,gpuCount,configuration,offerSourceUrl,"
             + "rentalEntryUrl,quoteSourceUrl,verifiedAt,currency,billingMode,unitPrice,fixedFee,billingQuantity,mandatoryFee";
     private static final String LOCAL_SOURCE = "https://first.example/quote";
@@ -98,12 +100,12 @@ class DemoRentalWorkflowTest {
 
         long incomplete = createOffer(firstPlatform, model, LOCAL_SOURCE + "-incomplete", LOCAL_ENTRY);
         Map<String, Object> quote = Map.of("sourceUrl", LOCAL_SOURCE + "-quote", "verifiedAt", verifiedAt.toString(),
-                "currency", "USD", "billingMode", "PER_GPU_HOUR", "unitPrice", 3);
+                "currency", "HKD", "billingMode", "PER_GPU_HOUR", "unitPrice", 3);
         var invalid = send("POST", "/admin/offers/" + incomplete + "/quotes", admin, quote);
         assertThat(invalid.statusCode()).isEqualTo(422);
         assertThat(json.readTree(invalid.body()).path("code").asText()).isEqualTo("INVALID_QUOTE");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> collection.collect(
-                target -> new QuoteCollectionResult(target.offerId(), LOCAL_SOURCE, verifiedAt, "USD",
+                target -> new QuoteCollectionResult(target.offerId(), LOCAL_SOURCE, verifiedAt, "HKD",
                         "PER_GPU_HOUR", new BigDecimal("3"), null, null, null), incomplete))
                 .isInstanceOfSatisfying(com.computenexus.common.BizException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo(com.computenexus.common.ErrorCode.INVALID_QUOTE));
@@ -125,11 +127,11 @@ class DemoRentalWorkflowTest {
     }
 
     @Test
-    void keepsLegacyUsdOffersOutOfPublicUseAndRetainsAdminHistory() throws Exception {
-        long model = gpuModel("https://gpu.example/h100");
-        long runpod = post("/admin/platforms", admin, Map.of("name", "Runpod", "sourceUrl", RUNPOD), 201)
+    void keepsLegacyNonCnyOffersOutOfPublicUseAndRetainsAdminHistory() throws Exception {
+        long model = gpuModel("https://gpu.example/rtx3090");
+        long autodl = post("/admin/platforms", admin, Map.of("name", "AutoDL", "sourceUrl", AUTODL), 201)
                 .path("platformId").asLong();
-        post("/admin/platforms", admin, Map.of("name", "Lambda", "sourceUrl", LAMBDA), 201);
+        post("/admin/platforms", admin, Map.of("name", "恒源云", "sourceUrl", GPUSHARE), 201);
         var resource = new ClassPathResource("team-rental-history-06/verified-quotes.csv");
         assertThat(importCsv(resource.getContentAsString(StandardCharsets.UTF_8))).hasSize(2).allSatisfy(row -> {
             assertThat(row.path("status").asText()).isEqualTo("REJECTED");
@@ -137,16 +139,17 @@ class DemoRentalWorkflowTest {
         });
         assertThat(db.queryForObject("SELECT COUNT(*) FROM offer", Long.class)).isZero();
 
-        long offer = createOffer(runpod, model, RUNPOD, RUNPOD_ENTRY);
+        long offer = createOffer(autodl, model, AUTODL, AUTODL_ENTRY);
         Instant verifiedAt = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
+        // 历史遗留的非人民币报价：新登记只接受人民币，此处直接落库以核对读取侧的排除。
         db.update("""
                 INSERT INTO reference_quote (offer_id, source_url, currency, billing_mode, unit_price,
                                              mandatory_fee, verified_at, expires_at)
-                VALUES (?, ?, 'USD', 'PER_GPU_HOUR', 4.39, 0, ?, ?)
-                """, offer, RUNPOD, java.sql.Timestamp.from(verifiedAt),
+                VALUES (?, ?, 'HKD', 'PER_GPU_HOUR', 1.32, 0, ?, ?)
+                """, offer, AUTODL, java.sql.Timestamp.from(verifiedAt),
                 java.sql.Timestamp.from(verifiedAt.plusSeconds(3600)));
         data(send("PUT", "/admin/offers/" + offer + "/entry-status", admin,
-                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", RUNPOD)), 200);
+                Map.of("entryStatus", "CONFIRMED_AVAILABLE", "sourceUrl", AUTODL)), 200);
         assertThat(get("/offers", null).path("totalItems").asLong()).isZero();
         for (String suffix : List.of("", "/quotes", "/rental-entry")) {
             assertThat(send("GET", "/offers/" + offer + suffix, null, null).statusCode()).isEqualTo(404);
@@ -155,9 +158,9 @@ class DemoRentalWorkflowTest {
         String member = login(FoundationSeedService.DEMO_MEMBER_USERNAME);
         assertThat(send("GET", "/admin/offers/" + offer + "/quotes", member, null).statusCode()).isEqualTo(403);
         JsonNode oldQuote = get("/admin/offers/" + offer + "/quotes", admin).path("items").get(0);
-        assertThat(oldQuote.path("currency").asText()).isEqualTo("USD");
-        assertThat(oldQuote.path("sourceUrl").asText()).isEqualTo(RUNPOD);
-        money(oldQuote, "unitPrice", "4.39");
+        assertThat(oldQuote.path("currency").asText()).isEqualTo("HKD");
+        assertThat(oldQuote.path("sourceUrl").asText()).isEqualTo(AUTODL);
+        money(oldQuote, "unitPrice", "1.32");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> collection.collect(target -> {
             throw new AssertionError("未核验平台不应实际采集");
         }, offer)).isInstanceOf(com.computenexus.common.BizException.class);
@@ -227,7 +230,7 @@ class DemoRentalWorkflowTest {
                 .path("currency").asText()).isEqualTo("CNY");
         assertThat(get(projectBudgetPath, owner).path("currency").asText()).isEqualTo("CNY");
 
-        var rejectedBudget = send("PUT", team + "/budget", owner, Map.of("totalBudget", 200, "currency", "USD"));
+        var rejectedBudget = send("PUT", team + "/budget", owner, Map.of("totalBudget", 200, "currency", "HKD"));
         assertThat(rejectedBudget.statusCode()).isEqualTo(409);
         assertThat(json.readTree(rejectedBudget.body()).path("code").asText()).isEqualTo("CURRENCY_MISMATCH");
         JsonNode budget = data(send("PUT", team + "/budget", owner,
@@ -375,7 +378,7 @@ class DemoRentalWorkflowTest {
     }
 
     private long gpuModel(String source) throws Exception {
-        return post("/admin/gpu-models", admin, Map.of("name", MODEL, "parameters", "80 GB", "sourceUrl", source),
+        return post("/admin/gpu-models", admin, Map.of("name", MODEL, "parameters", "24 GB", "sourceUrl", source),
                 201).path("gpuModelId").asLong();
     }
 

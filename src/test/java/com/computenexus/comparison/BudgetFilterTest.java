@@ -152,7 +152,7 @@ class BudgetFilterTest {
 
         HttpResponse<String> response = post("/api/v1/offer-comparisons",
                 ("{\"offerIds\":[%d,%d,%d,%d],\"durationHours\":10,\"quantity\":3,"
-                        + "\"budgetAmount\":10000.00,\"budgetCurrency\":\"USD\"}")
+                        + "\"budgetAmount\":10000.00,\"budgetCurrency\":\"HKD\"}")
                         .formatted(missingFee.id(), historical.id(), noQuote.id(), otherCurrency.id()));
         assertThat(response.statusCode()).as("body=%s", response.body()).isEqualTo(200);
         JsonNode data = dataOf(response);

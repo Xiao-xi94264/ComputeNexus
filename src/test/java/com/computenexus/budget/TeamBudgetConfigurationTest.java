@@ -139,7 +139,7 @@ class TeamBudgetConfigurationTest {
         String ownerSession = login("config-owner-d");
 
         // 已固定币种不能被改写。
-        assertError(putBudget(teamId, ownerSession, budgetBody("1000.00", "USD")),
+        assertError(putBudget(teamId, ownerSession, budgetBody("1000.00", "HKD")),
                 409, "CURRENCY_MISMATCH");
         Map<String, Object> unchanged = budgetRow(teamId);
         assertThat((String) unchanged.get("currency")).isEqualTo("CNY");

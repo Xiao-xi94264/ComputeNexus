@@ -289,7 +289,7 @@ class VerifiedQuoteRegistrationTest {
 
         // 币种不同同样属于内容冲突。
         Map<String, Object> otherCurrency = payload(VERIFIED_AT, fullBillingDetail());
-        otherCurrency.put("currency", "USD");
+        otherCurrency.put("currency", "HKD");
         assertError(post(quotePath(offerId), otherCurrency, adminSession), 422, "INVALID_QUOTE");
 
         // 缺省与给值的差异也算内容不同：原记录缺必收项，这次补上必收项。

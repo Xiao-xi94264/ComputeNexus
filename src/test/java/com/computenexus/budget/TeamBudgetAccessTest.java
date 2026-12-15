@@ -120,7 +120,7 @@ class TeamBudgetAccessTest {
         Team teamA = newTeam("预算团队C", ownerA);
         Team teamB = newTeam("预算团队D", ownerB);
         insertBudget(teamA.getId(), "CNY", "1000.00", "200.00", "300.00");
-        insertBudget(teamB.getId(), "USD", "2000.00", "0.00", "0.00");
+        insertBudget(teamB.getId(), "HKD", "2000.00", "0.00", "0.00");
 
         String ownerASession = login("budget-owner-c");
         String ownerBSession = login("budget-owner-d");
@@ -168,7 +168,7 @@ class TeamBudgetAccessTest {
         HttpResponse<String> ownTeamB = get("/api/v1/teams/" + teamB.getId() + "/budget", ownerBSession);
         assertThat(ownTeamB.statusCode()).isEqualTo(200);
         assertThat(objectMapper.readTree(ownTeamB.body()).path("data").path("currency").asText())
-                .isEqualTo("USD");
+                .isEqualTo("HKD");
     }
 
     @Test

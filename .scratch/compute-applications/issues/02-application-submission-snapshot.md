@@ -87,7 +87,7 @@ Blocked by: foundation/06, compute-applications/01, team-budget/03, compute-comp
    `#rejectsInvalidQuoteWithoutPartialWrite`、`#rejectsInvalidAmountAndDurationWithoutPartialWrite`）
    - 未登录 401；无团队身份、其他团队负责人 403；跨团队项目 404 `PROJECT_NOT_FOUND`；
      删除预算后 404 `BUDGET_NOT_FOUND`；团队不存在 404 `TEAM_NOT_FOUND`；方案不存在
-     404 `OFFER_NOT_FOUND`；无报价与过期报价 409 `QUOTE_UPDATE_REQUIRED`；USD 报价对 CNY
+     404 `OFFER_NOT_FOUND`；无报价与过期报价 409 `QUOTE_UPDATE_REQUIRED`；HKD 报价对 CNY
      预算 409 `CURRENCY_MISMATCH`；负金额、三位小数、缺金额、零/非数字时长、缺项目、
      路径编号非数字、空请求体 422 `INVALID_INPUT`。以上每种情形 `compute_application` 与
      `application_snapshot` 计数保持 0。

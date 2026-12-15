@@ -295,9 +295,9 @@ class ApplicationSubmissionTest {
         assertThat(countOf("application_snapshot")).isZero();
 
         // 报价币种与团队预算固定币种不一致：拒绝提交，申请与快照都不写入。
-        long usdOffer = insertOfferWithQuote(new BigDecimal("9.50"), new BigDecimal("50.00"),
-                new BigDecimal("20.00"), "USD");
-        assertError(post(submissionPath(teamAId), submissionBody(projectA1Id, usdOffer, "100.00", "24"),
+        long nonCnyOffer = insertOfferWithQuote(new BigDecimal("9.50"), new BigDecimal("50.00"),
+                new BigDecimal("20.00"), "HKD");
+        assertError(post(submissionPath(teamAId), submissionBody(projectA1Id, nonCnyOffer, "100.00", "24"),
                 memberSession), 404, "OFFER_NOT_FOUND");
         assertThat(countOf("compute_application")).isZero();
         assertThat(countOf("application_snapshot")).isZero();

@@ -16,46 +16,35 @@ Blocked by: foundation/06, team-rental-history/05, compute-recommendations/03, c
 
 ## 验收标准
 
-- [ ] 用两家面向中国大陆提供服务、以人民币计价的国内平台的同型号同卡数方案核对比价，至少一家实际自动采集可回查。恢复验收后先确定并接入平台。
+- [ ] 用 AutoDL 与恒源云两家国内平台、同型号同卡数（单卡 RTX 3090 24GB）的人民币方案核对比价，至少一家实际自动采集可回查。
 - [ ] 使用已注册的种子账号直接添加成员，随后选型、申请、批准 100、打开官方入口并用模拟业务数据登记并确认 75。
 - [ ] 一次团队租借记录详情可查批准 100、确认 75、释放 25 及预算流水关联。
 
 ## 验收前置
 
-依据 [ADR 0027](../../../docs/adr/0027-首版采用中国大陆平台和人民币.md)，真实平台收尾暂缓，待用户确认恢复后按国内平台和人民币场景重新核对。费用待确认项由用户在第三方官方入口核对。以下 Runpod 和 Lambda 记录保留为此前的阶段验收证据。
+依据 [ADR 0027](../../../docs/adr/0027-首版采用中国大陆平台和人民币.md) 与 [ADR 0028](../../../docs/adr/0028-首版外部平台采用AutoDL与恒源云.md)，首版外部平台为 AutoDL 与恒源云，两者均面向中国大陆、按小时以人民币计价。境外平台的采集适配器和非人民币记录已移除；此前的阶段验收提交仍可在版本历史中回查。
 
-## 阶段验收记录
+## 国内平台公开报价
 
-基线 `e63e975` 的集成全量测试 414 项通过。票头所列依赖均已合入且为 `resolved`，9-3 至 9-5 的实现提交均为该基线的祖先。独立验收分支为 `codex/team-rental-history-06`，实现与验收提交为 `f0b4bb1`，审查补测提交为 `ace88fe`。
+两家方案均为单卡 NVIDIA RTX 3090 24GB、按量计费、人民币。2026-12-15 11:25（UTC+08:00）从验收机器对两家官方页面发起 HTTP GET，均返回 200。
 
-### 真实公开报价
-
-两条方案均为单卡 NVIDIA H100 SXM 80 GB、USD 按需价。2026-12-14 18:48:44（UTC+08:00）从验收机器对两家官方定价页分别发起 HTTP GET，均返回 200。已核对的来源和时间保存为 [CSV 报价备份](../../../src/test/resources/team-rental-history-06/verified-quotes.csv)。备份使用本次独立 H2 的平台和型号编号，导入其他数据库前需要映射编号。
-
-| 平台 | 公开算力单价 | 配套配置 | 来源 |
+| 平台 | 公开单价 | 规格与计费 | 来源 |
 | --- | --- | --- | --- |
-| Runpod Secure Cloud | USD 4.39/卡时 | 20 vCPU、125 GB RAM，容器盘另计 | [官方报价](https://www.runpod.io/pricing) |
-| Lambda 按需实例 1x | USD 4.89/卡时 | 26 vCPU、225 GiB RAM、2.75 TiB SSD，适用税费另计 | [官方报价](https://lambda.com/pricing) |
+| AutoDL | 1.32 元/卡时（会员 95 折另计） | 24GB 显存；按小时计价，数据盘与公网流量等必收项需按实例配置核对 | [官网价格](https://www.autodl.com/) |
+| 恒源云 | 1.71 元/卡时（青铜会员 9.5 折），价格上限 4.5 元/卡时 | 24GB 显存；按量计费，规格含数据盘 50GB、系统盘 20GB | [官方价格列表](https://gpushare.com/docs/getting-started/car/) |
 
-- 管理员 `POST /api/v1/admin/offer-imports` 返回 200，两行均为 `REGISTERED`。Runpod 与 Lambda 的方案编号分别为 `1` 和 `2`。
-- `RunpodH100Collector` 从官方定价页的 JSON-LD 读取 H100 SXM Secure Cloud 美元单价，经 `QuoteCollectionService` 登记。管理员 `GET /api/v1/admin/collection-runs` 返回 200，可查编号 `1`、平台 `Runpod`、结果 `SUCCESS`、方案编号 `1`。`GET /api/v1/offers/1/quotes` 返回 200，回查最新报价编号 `3`、[官方报价来源](https://www.runpod.io/pricing)及真实核验时间 `2026-12-14T11:02:05Z`。
-- `POST /api/v1/offer-comparisons` 返回 200，两家同型号同卡数有效报价并排展示，10 小时已知算力费用分别为 USD 43.90 和 USD 48.90，两条均返回待确认项「必收项」，默认价格排名为空。Runpod 公示容器盘 USD 0.10/GB/月，按运行秒数计费，Lambda 另计适用税费，本次公开资料不足以核实演示租用条件下的完整费用。[Runpod Pods 计费说明](https://docs.runpod.io/pods/pricing) [Lambda 官方报价](https://lambda.com/pricing)
-- `GET /api/v1/offers/1/rental-entry` 返回 302，`Location` 与 Runpod 定价页的 [H100 SXM 部署地址](https://console.runpod.io/deploy?gpu=H100+SXM) 一致。验收机器访问该地址返回 200。访问 Lambda 官方报价页的注册入口返回 403。
+- 10 小时已知算力费用：AutoDL 13.20 元，恒源云 17.10 元。两家的存储、流量与税费等必收项尚未核实，按 ADR 0008 缺费方案暂不进入价格排名。
+- 自动采集：`AutoDlCollector` 从官网价格区块读取该卡型每小时人民币挂牌价，经 `QuoteCollectionService` 登记；恒源云以管理员登记或 CSV 导入维护，依据 ADR 0011。
+- 官方租赁入口：AutoDL 算力市场页需登录后才可浏览实例（未登录返回登录页），公开验收只核对 302 跳转地址；恒源云云市场公开可访问。
+- 两家卡价随活动浮动，登记时须同时记录核验时间与价格上限，按 ADR 0010 的报价有效期回查。
 
-### 本地 H2 主流程
+## 待完成
 
-| 验收接口 | HTTP 与结果 |
-| --- | --- |
-| `POST /api/v1/teams/{teamId}/members` | 201，种子负责人直接加入已注册的 `demo-unjoined`，成员关系为 `ACTIVE` |
-| `POST /api/v1/recommendation-requests` | 201，执行单卡选型并按费用排序，本地双方案对比预计总费用 USD 40 和 USD 50 |
-| `POST /api/v1/teams/{teamId}/applications`、`POST /api/v1/applications/{applicationId}/decisions` | 201 提交，负责人审批返回 200、`APPROVED` 和批准额 100 |
-| `GET /api/v1/offers/{offerId}/rental-entry` | 302，指向本地验收数据中登记的第三方地址 |
-| `POST /api/v1/applications/{applicationId}/expense`、`POST /api/v1/expenses/{expenseId}/confirmation` | 201 登记模拟费用及凭证，`simulatedBusinessData=true`。负责人确认返回 200、确认额 75、释放额 25 |
-| `GET /api/v1/teams/{teamId}/rental-history/{applicationId}` | 负责人一次请求取得批准 100、原确认 75、当前 75、释放 25、模拟标记、凭证、原报价来源和核验时间。结算后登记了更新的报价，原快照仍可回查。批准和结算的团队及项目流水共四条，通过操作编号、申请编号及结算费用编号核对 |
-| 同一团队的租借记录列表和详情 | 负责人可查两条，成员列表只有本人记录，本人详情 200 并省略 `budgetTransactions`，访问其他成员详情为 404 `RENTAL_RECORD_NOT_FOUND` |
+- 实网定向验收（`-Dcomputenexus.demo.live=true`）需在可访问两家官网的环境运行，补齐采集记录与入口跳转回查。
+- 两家必收项补齐后，复跑真实报价的费用排名及选型至结算回查。
 
-### 测试证据与剩余验收
+## 测试证据
 
-- `mvn -B "-Dtest=DemoRentalWorkflowTest" "-Dcomputenexus.demo.live=true" test` 通过 3 项，含实际外网采集、隔离 H2 主流程及无需外网的真实报价 CSV 导入回查。离线回查确认两家单价、来源和原核验时间。
-- `mvn -B clean verify` 返回 `BUILD SUCCESS`，共计 417 项，416 项通过，0 失败、0 错误。默认跳过 1 项需显式启用的实网验收，该项已在定向运行通过。H2 的 Flyway 迁移至 V25。
-- 当时仍缺完整必收项，真实报价的费用排名和选型至结算回查未完成。本阶段将票标为 `ready-for-agent`，现行状态及恢复条件见票头与验收前置。
+- `mvn -B test` 返回 `BUILD SUCCESS`，共 417 项，0 失败、0 错误。境内平台与人民币夹具已取代原境外平台与非人民币夹具，`DemoRentalWorkflowTest` 3 项通过，含非人民币历史报价不对外、国内平台核验后开放入口、本地 H2 主流程。
+- 本地 H2 主流程口径不变：直接添加成员 → 选型申请 100 → 批准 → 官方入口 302 → 登记并确认 75 → 释放 25 → 租借记录详情回查。
+- 自动采集适配器 `AutoDlCollector` 与恒源云的人工登记/CSV 导入路径均未纳入默认测试，需在联网环境按验收标准补跑。
